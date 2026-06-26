@@ -40,6 +40,12 @@ if(CONFIG_APP_CLAW_LUA_MODULE_HTTP_SERVER)
     list(APPEND http_server_requires lua_module_http_server)
 endif()
 
+set(http_server_priv_requires "")
+
+if(CONFIG_APP_CLAW_LUA_MODULE_ECC)
+    list(APPEND http_server_priv_requires lua_module_ecc)
+endif()
+
 idf_component_register(
     SRCS
         ${http_server_srcs}
@@ -50,6 +56,8 @@ idf_component_register(
         "${FRONTEND_PUBLIC_FAVICON_ICO}"
     REQUIRES
         ${http_server_requires}
+    PRIV_REQUIRES
+        ${http_server_priv_requires}
 )
 
 # Rebuild the component whenever the bundled UI asset changes on disk.

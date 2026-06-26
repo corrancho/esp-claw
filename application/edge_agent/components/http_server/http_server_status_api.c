@@ -5,6 +5,10 @@
  */
 #include "http_server_priv.h"
 
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+#include "lua_module_ecc.h"
+#endif
+
 static esp_err_t status_handler(httpd_req_t *req)
 {
     http_server_ctx_t *ctx = http_server_ctx();
@@ -27,6 +31,16 @@ static esp_err_t status_handler(httpd_req_t *req)
     http_server_json_add_string(root, "ap_ssid", status.ap_ssid);
     http_server_json_add_string(root, "ap_ip", status.ap_ip);
     http_server_json_add_string(root, "wifi_mode", status.wifi_mode);
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+    char ecc_node_id[65]  = {0};
+    char ecc_pub_key[131] = {0};
+    if (lua_module_ecc_get_node_id(ecc_node_id, sizeof(ecc_node_id)) == ESP_OK) {
+        http_server_json_add_string(root, "node_id", ecc_node_id);
+    }
+    if (lua_module_ecc_get_public_key(ecc_pub_key, sizeof(ecc_pub_key)) == ESP_OK) {
+        http_server_json_add_string(root, "public_key", ecc_pub_key);
+    }
+#endif
     return http_server_send_json_response(req, root);
 }
 
