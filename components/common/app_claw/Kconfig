@@ -332,6 +332,17 @@ menu "App Claw Config"
                 Enable the display Lua module and keep app_claw's direct dependency
                 on lua_module_display when Lua capability is enabled.
 
+        config APP_CLAW_LUA_MODULE_ECC
+            bool "Enable ECC identity Lua module"
+            default n
+            help
+                Enable the ECC identity Lua module and keep app_claw's direct
+                dependency on lua_module_ecc when Lua capability is enabled.
+                Provides ECDSA P-256 key generation, device identity persistence
+                in NVS, and sign/verify operations via the ESP-IDF mbedTLS stack.
+                The private key is never exposed to Lua; node_id is derived as
+                SHA-256 of the uncompressed public key.
+
         config APP_CLAW_LUA_MODULE_ENVIRONMENTAL_SENSOR
             bool "Enable environmental sensor Lua module"
             default n
