@@ -91,6 +91,8 @@ export type StatusInfo = {
   ap_ip: string;
   wifi_mode: string;
   storage_base_path: string;
+  node_id?: string;
+  public_key?: string;
 };
 
 export type CapabilityItem = {

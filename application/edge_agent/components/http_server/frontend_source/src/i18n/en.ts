@@ -25,6 +25,7 @@ export const en = {
   navLuaModules: 'Lua Modules',
   navFiles: 'Files',
   navWebIm: 'Web Chat',
+  navEcc: 'ECC Identity',
 
   webimDesc: 'Interact with ESP-Claw in real time via WebSocket.',
   webimSend: 'Send',
@@ -324,6 +325,16 @@ export const en = {
   setupRestartBanner:
     'Setup is complete. A device restart is required for all changes to take effect.',
   setupRestartNow: 'Restart Now',
+
+  eccPageSubtitle: 'View the P-256 cryptographic identity generated and persisted in NVS for this device.',
+  sectionEccIdentity: 'Device Identity',
+  eccNodeId: 'Node ID (64-char hex)',
+  eccPublicKey: 'Public Key (uncompressed P-256, 130-char hex)',
+  eccShortId: 'Short ID (first 16 chars — for MQTT topics etc.)',
+  eccCopy: 'Copy',
+  eccCopyFailed: 'Copy to clipboard failed',
+  eccDescription:
+    'The node_id is the SHA-256 of the device\u2019s P-256 public key, represented as a 64-char hex string. The key pair is generated once on first boot and persisted to NVS — the operation is idempotent. The private key never leaves the device.',
 };
 
 export type Dict = typeof en;

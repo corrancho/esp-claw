@@ -27,6 +27,7 @@ export const zhCn: Dict = {
   navLuaModules: 'Lua 模块管理',
   navFiles: '文件管理',
   navWebIm: '在线聊天',
+  navEcc: 'ECC 身份',
 
   webimDesc: '通过 WebSocket 与 ESP-Claw 实时互动。',
   webimSend: '发送',
@@ -311,4 +312,14 @@ export const zhCn: Dict = {
   setupWechatLoginRequired: '已添加微信，请先完成二维码登录后再继续。',
   setupRestartBanner: '配置已经完成，需重启设备后才能全部生效。',
   setupRestartNow: '立即重启',
+
+  eccPageSubtitle: '查看设备在 NVS 中生成并持久化的 P-256 加密身份。',
+  sectionEccIdentity: '设备身份',
+  eccNodeId: '节点 ID（64 字符十六进制）',
+  eccPublicKey: '公钥（非压缩 P-256，130 字符十六进制）',
+  eccShortId: '短 ID（前 16 字符，可用于 MQTT 主题等）',
+  eccCopy: '复制',
+  eccCopyFailed: '复制到剪贴板失败',
+  eccDescription:
+    '节点 ID 是设备 P-256 公钥的 SHA-256 哈希值，以 64 字符十六进制字符串表示。密钥对在首次启动时生成并存储于 NVS，操作幂等。私钥永远不会离开设备。',
 };
