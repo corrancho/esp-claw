@@ -526,6 +526,41 @@ done:
 }
 
 /* ══════════════════════════════════════════════════════════════════════
+ * C-level public API (usable before/without the Lua runtime)
+ * ══════════════════════════════════════════════════════════════════════ */
+
+esp_err_t lua_module_ecc_ensure_identity(void)
+{
+    if (s_loaded) {
+        return ESP_OK;
+    }
+    esp_err_t ret = ecc_load_from_nvs();
+    if (ret == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "No stored identity — generating new key pair");
+        ret = ecc_generate_and_save();
+    }
+    return ret;
+}
+
+esp_err_t lua_module_ecc_get_node_id(char *buf, size_t buf_len)
+{
+    if (!s_loaded || buf_len < ECC_NODE_ID_HEX_LEN + 1) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    memcpy(buf, s_node_id_hex, ECC_NODE_ID_HEX_LEN + 1);
+    return ESP_OK;
+}
+
+esp_err_t lua_module_ecc_get_public_key(char *buf, size_t buf_len)
+{
+    if (!s_loaded || buf_len < ECC_PUB_HEX_LEN + 1) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    bytes_to_hex(s_pub_raw, ECC_PUB_RAW_LEN, buf, buf_len);
+    return ESP_OK;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
  * Registration
  * ══════════════════════════════════════════════════════════════════════ */
 
@@ -546,5 +581,9 @@ int luaopen_ecc(lua_State *L)
 
 esp_err_t lua_module_ecc_register(void)
 {
+    esp_err_t ret = lua_module_ecc_ensure_identity();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "ensure_identity at startup: %s", esp_err_to_name(ret));
+    }
     return cap_lua_register_module("ecc", luaopen_ecc);
 }
