@@ -31,8 +31,53 @@
  * command would race. Serialise every execution. */
 static SemaphoreHandle_t s_console_lock;
 
+/* Runtime enable toggle (layer 2). Always starts OFF on boot — the console must
+ * be explicitly enabled each session. Not persisted: a reboot is a safe reset.
+ * RAM-only read, so the exec gate costs nothing. */
+static bool s_console_enabled;
+
+static esp_err_t console_state_handler(httpd_req_t *req)
+{
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        httpd_resp_send_500(req);
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddBoolToObject(root, "enabled", s_console_enabled);
+    return http_server_send_json_response(req, root);
+}
+
+static esp_err_t console_enable_handler(httpd_req_t *req)
+{
+    cJSON *root = NULL;
+    if (http_server_parse_json_body(req, &root) != ESP_OK) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    }
+    const cJSON *jen = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+    if (!cJSON_IsBool(jen)) {
+        cJSON_Delete(root);
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Missing boolean 'enabled'");
+    }
+    s_console_enabled = cJSON_IsTrue(jen);
+    cJSON_Delete(root);
+
+    cJSON *resp = cJSON_CreateObject();
+    if (!resp) {
+        httpd_resp_send_500(req);
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddBoolToObject(resp, "enabled", s_console_enabled);
+    return http_server_send_json_response(req, resp);
+}
+
 static esp_err_t console_exec_handler(httpd_req_t *req)
 {
+    if (!s_console_enabled) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, "{\"error\":\"console disabled\"}");
+    }
+
     cJSON *root = NULL;
     if (http_server_parse_json_body(req, &root) != ESP_OK) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
@@ -123,12 +168,20 @@ esp_err_t http_server_register_console_routes(httpd_handle_t server)
     if (!s_console_lock) {
         s_console_lock = xSemaphoreCreateMutex();
     }
-    const httpd_uri_t handler = {
-        .uri = "/api/console/exec",
-        .method = HTTP_POST,
-        .handler = console_exec_handler,
+    s_console_enabled = false; /* safe default: disabled on every boot */
+
+    const httpd_uri_t handlers[] = {
+        { .uri = "/api/console/exec",   .method = HTTP_POST, .handler = console_exec_handler },
+        { .uri = "/api/console/state",  .method = HTTP_GET,  .handler = console_state_handler },
+        { .uri = "/api/console/enable", .method = HTTP_POST, .handler = console_enable_handler },
     };
-    return httpd_register_uri_handler(server, &handler);
+    for (size_t i = 0; i < sizeof(handlers) / sizeof(handlers[0]); i++) {
+        esp_err_t err = httpd_register_uri_handler(server, &handlers[i]);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+    return ESP_OK;
 }
 
 #endif /* CONFIG_APP_CLAW_WEB_CONSOLE */

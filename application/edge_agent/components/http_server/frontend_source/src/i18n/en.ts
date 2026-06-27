@@ -334,6 +334,10 @@ export const en = {
   consoleEmpty: 'No output yet. Type a command and press Enter.',
   consoleTruncated: '… output truncated (4 KB limit)',
   consoleHint: 'Enter to run · ↑/↓ for command history',
+  consoleEnable: 'Enable console',
+  consoleEnabledLabel: 'Console ON',
+  consoleDisabledNotice: 'Console disabled — enable it to run commands. It resets to off on every reboot.',
+  consoleDisabledPlaceholder: 'Enable the console to type commands',
 };
 
 export type Dict = typeof en;

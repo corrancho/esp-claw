@@ -193,6 +193,26 @@ export function execConsole(cmd: string, signal?: AbortSignal) {
   );
 }
 
+export function fetchConsoleState(signal?: AbortSignal) {
+  return request<{ enabled: boolean }>(
+    '/api/console/state',
+    { signal },
+    'Failed to read console state',
+  );
+}
+
+export function setConsoleEnabled(enabled: boolean) {
+  return request<{ enabled: boolean }>(
+    '/api/console/enable',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    },
+    'Failed to change console state',
+  );
+}
+
 /** Fetch a subset of the configuration, filtered by group names. */
 export function fetchConfigGroups(groups: ConfigGroup[] | 'all') {
   if (groups === 'all') {

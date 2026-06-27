@@ -321,4 +321,8 @@ export const zhCn: Dict = {
   consoleEmpty: '暂无输出。输入命令并按回车。',
   consoleTruncated: '… 输出已截断（4 KB 上限）',
   consoleHint: '回车执行 · ↑/↓ 浏览历史',
+  consoleEnable: '启用控制台',
+  consoleEnabledLabel: '控制台已开启',
+  consoleDisabledNotice: '控制台已禁用——启用后才能执行命令。每次重启都会重置为关闭。',
+  consoleDisabledPlaceholder: '请先启用控制台再输入命令',
 };
