@@ -20,6 +20,7 @@ set(http_server_srcs
     "http_server_lua_modules_api.c"
     "http_server_status_api.c"
     "http_server_files_api.c"
+    "http_server_mesh_api.c"
     "http_server_wechat_api.c"
     "http_server_webim_api.c"
     "http_server_json.c"
@@ -66,6 +67,12 @@ idf_component_register(
 # is actually part of the build (no hard error when it is absent).
 if(CONFIG_APP_CLAW_LUA_MODULE_ECC)
     idf_component_optional_requires(PRIVATE lua_module_ecc)
+endif()
+
+# cap_secure_mesh is optional the same way: http_server_mesh_api.c reads the
+# mesh address book through its public API under #if CONFIG_APP_CLAW_CAP_SECURE_MESH.
+if(CONFIG_APP_CLAW_CAP_SECURE_MESH)
+    idf_component_optional_requires(PRIVATE cap_secure_mesh esp_timer)
 endif()
 
 # Rebuild the component whenever the bundled UI asset changes on disk.

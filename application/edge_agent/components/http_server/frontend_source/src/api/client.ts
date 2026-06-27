@@ -119,6 +119,19 @@ export type LuaModuleItem = {
   display_name: string;
 };
 
+export type MeshPeer = {
+  node_id: string;
+  /** Milliseconds since this peer was last seen (computed on the device). */
+  age_ms: number;
+  online: boolean;
+};
+
+export type MeshPeersResponse = {
+  peers: MeshPeer[];
+  total: number;
+  online: number;
+};
+
 export type FileEntry = {
   name: string;
   path: string;
@@ -185,6 +198,10 @@ async function request<T>(
 
 export function fetchStatus(signal?: AbortSignal) {
   return request<StatusInfo>('/api/status', { signal }, 'Failed to load status');
+}
+
+export function fetchMeshPeers(signal?: AbortSignal) {
+  return request<MeshPeersResponse>('/api/mesh/peers', { signal }, 'Failed to load mesh peers');
 }
 
 /** Fetch a subset of the configuration, filtered by group names. */

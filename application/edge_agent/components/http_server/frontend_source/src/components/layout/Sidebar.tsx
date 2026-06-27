@@ -10,6 +10,7 @@ import {
   Radio,
   Search,
   Settings,
+  Share2,
   SquareFunction,
   WifiPen,
 } from 'lucide-solid';
@@ -33,6 +34,7 @@ const IconSkills: Component = () => <SquareFunction class={iconClass} />;
 const IconFiles: Component = () => <Folder class={iconClass} />;
 const IconWebIm: Component = () => <MessagesSquare class={iconClass} />;
 const IconEcc: Component = () => <KeyRound class={iconClass} />;
+const IconMesh: Component = () => <Share2 class={iconClass} />;
 
 export type LeafNode = {
   kind: 'leaf';
@@ -49,7 +51,8 @@ export type LeafNode = {
     | 'navLuaModules'
     | 'navFiles'
     | 'navWebIm'
-    | 'navEcc';
+    | 'navEcc'
+    | 'navMesh';
   icon: Component;
 };
 export type GroupNode = {
@@ -75,6 +78,7 @@ export const NAV_TREE: NavNode[] = [
       { kind: 'leaf', id: 'webreq', labelKey: 'navWebReq', icon: IconSearch },
       { kind: 'leaf', id: 'ecc', labelKey: 'navEcc', icon: IconEcc },
       { kind: 'leaf', id: 'mqtt', labelKey: 'navMqtt', icon: IconMqtt },
+      { kind: 'leaf', id: 'mesh', labelKey: 'navMesh', icon: IconMesh },
     ],
   },
   { kind: 'leaf', id: 'memory', labelKey: 'navMemory', icon: IconMemory },

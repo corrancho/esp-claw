@@ -27,6 +27,7 @@ export const en = {
   navFiles: 'Files',
   navWebIm: 'Web Chat',
   navEcc: 'ECC Identity',
+  navMesh: 'Mesh',
 
   webimDesc: 'Interact with ESP-Claw in real time via WebSocket.',
   webimSend: 'Send',
@@ -346,6 +347,18 @@ export const en = {
   eccCopyFailed: 'Copy to clipboard failed',
   eccDescription:
     'The node_id is the SHA-256 of the device\u2019s P-256 public key, represented as a 64-char hex string. The key pair is generated once on first boot and persisted to NVS — the operation is idempotent. The private key never leaves the device.',
+  meshPageSubtitle: 'Nodes discovered on the secure mesh, with live online/offline status.',
+  meshSelfSection: 'This node',
+  meshPeersSection: 'Discovered nodes',
+  meshCount: '{total} nodes ({online} online)',
+  meshOnline: 'online',
+  meshOffline: 'offline',
+  meshLastSeen: 'seen {age} ago',
+  meshNoPeers: 'No nodes discovered yet.',
+  meshAgoSeconds: '{n}s',
+  meshAgoMinutes: '{n} min',
+  meshAgoHours: '{n} h',
+  meshAgoDays: '{n} d',
 };
 
 export type Dict = typeof en;

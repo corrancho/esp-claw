@@ -13,7 +13,8 @@ export type TabId =
   | 'capabilities'
   | 'skills'
   | 'files'
-  | 'ecc';
+  | 'ecc'
+  | 'mesh';
 
 const [dirtyTabs, setDirtyTabs] = createSignal<Record<TabId, boolean>>({
   status: false,
@@ -28,6 +29,7 @@ const [dirtyTabs, setDirtyTabs] = createSignal<Record<TabId, boolean>>({
   skills: false,
   files: false,
   ecc: false,
+  mesh: false,
 });
 
 export function isDirty(tab: TabId) {

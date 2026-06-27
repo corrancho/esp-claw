@@ -29,6 +29,7 @@ export const zhCn: Dict = {
   navFiles: '文件管理',
   navWebIm: '在线聊天',
   navEcc: 'ECC 身份',
+  navMesh: '网格',
 
   webimDesc: '通过 WebSocket 与 ESP-Claw 实时互动。',
   webimSend: '发送',
@@ -333,4 +334,17 @@ export const zhCn: Dict = {
   eccCopyFailed: '复制到剪贴板失败',
   eccDescription:
     '节点 ID 是设备 P-256 公钥的 SHA-256 哈希值，以 64 字符十六进制字符串表示。密钥对在首次启动时生成并存储于 NVS，操作幂等。私钥永远不会离开设备。',
+
+  meshPageSubtitle: '在安全网格上发现的节点，实时显示在线/离线状态。',
+  meshSelfSection: '本节点',
+  meshPeersSection: '已发现的节点',
+  meshCount: '{total} 个节点（{online} 个在线）',
+  meshOnline: '在线',
+  meshOffline: '离线',
+  meshLastSeen: '{age}前',
+  meshNoPeers: '尚未发现任何节点。',
+  meshAgoSeconds: '{n} 秒',
+  meshAgoMinutes: '{n} 分钟',
+  meshAgoHours: '{n} 小时',
+  meshAgoDays: '{n} 天',
 };
