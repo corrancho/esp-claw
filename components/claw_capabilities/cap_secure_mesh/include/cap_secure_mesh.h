@@ -49,6 +49,22 @@ typedef struct {
     int64_t last_seen_ms;            /*!< esp_timer ms when the last valid announce arrived. */
 } cap_secure_mesh_peer_t;
 
+/* Direction of a recorded conversation entry. */
+#define CAP_SECURE_MESH_DIR_IN   0   /*!< message received from a peer */
+#define CAP_SECURE_MESH_DIR_OUT  1   /*!< message sent to a peer */
+
+#define CAP_SECURE_MESH_PREVIEW_LEN 48
+
+/**
+ * @brief A recent signed-message conversation entry (RAM ring buffer).
+ */
+typedef struct {
+    char peer_node_id[CAP_SECURE_MESH_NODE_ID_HEX_LEN + 1];
+    uint8_t dir;                     /*!< CAP_SECURE_MESH_DIR_IN / _OUT */
+    int64_t ts;                      /*!< message timestamp (Unix seconds) */
+    char preview[CAP_SECURE_MESH_PREVIEW_LEN + 1];
+} cap_secure_mesh_recent_t;
+
 /**
  * @brief Initialise the service: ensure the local ECC identity, allocate the
  *        address book and cache config. Does not touch the network.
@@ -87,6 +103,27 @@ size_t cap_secure_mesh_peer_count(void);
  * @return number of peers written.
  */
 size_t cap_secure_mesh_peer_list(cap_secure_mesh_peer_t *out, size_t max);
+
+/* ── Signed messaging (Layer 2B-core) ────────────────────────────────── */
+
+/**
+ * @brief Send a signed message to a peer node over MQTT.
+ *
+ * Builds the versioned message {v,from,to,ts,nonce,body}, signs the canonical
+ * string with the device key and publishes it to claw/node/<to_node_id>. The
+ * peer need not be known yet (the sender does not look it up); the receiver
+ * verifies. The body is sent in clear text — encryption is Layer 3.
+ *
+ * @return ESP_OK on publish, ESP_ERR_INVALID_ARG on bad input,
+ *         ESP_ERR_INVALID_STATE when not started, or a crypto/MQTT error.
+ */
+esp_err_t cap_secure_mesh_send(const char *to_node_id, const char *body);
+
+/**
+ * Copy up to @p max recent conversation entries (newest first) into @p out.
+ * @return number of entries written.
+ */
+size_t cap_secure_mesh_recent_list(cap_secure_mesh_recent_t *out, size_t max);
 
 #ifdef __cplusplus
 }

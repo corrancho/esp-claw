@@ -10,10 +10,12 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "argtable3/argtable3.h"
 #include "cap_secure_mesh.h"
 #include "esp_console.h"
+#include "esp_err.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
@@ -58,8 +60,49 @@ static int mesh_print_list(void)
     return 0;
 }
 
+/* "mesh send <to_node_id> <body...>" — body may contain spaces. */
+static int mesh_do_send(int argc, char **argv)
+{
+    if (argc < 4) {
+        printf("usage: mesh send <to_node_id> <body>\n");
+        return 1;
+    }
+    const char *to = argv[2];
+
+    size_t len = 0;
+    for (int i = 3; i < argc; ++i) {
+        len += strlen(argv[i]) + 1;
+    }
+    char *body = malloc(len + 1);
+    if (!body) {
+        ESP_LOGE(TAG, "OOM");
+        return 1;
+    }
+    body[0] = '\0';
+    for (int i = 3; i < argc; ++i) {
+        if (i > 3) {
+            strcat(body, " ");
+        }
+        strcat(body, argv[i]);
+    }
+
+    esp_err_t err = cap_secure_mesh_send(to, body);
+    free(body);
+    if (err != ESP_OK) {
+        printf("send failed: %s\n", esp_err_to_name(err));
+        return 1;
+    }
+    printf("sent signed message to %s\n", to);
+    return 0;
+}
+
 static int mesh_func(int argc, char **argv)
 {
+    /* Subcommand with positional args, handled before argtable flag parsing. */
+    if (argc >= 2 && strcmp(argv[1], "send") == 0) {
+        return mesh_do_send(argc, argv);
+    }
+
     int nerrors = arg_parse(argc, argv, (void **)&mesh_args);
     if (nerrors != 0) {
         arg_print_errors(stderr, mesh_args.end, argv[0]);
@@ -80,10 +123,11 @@ void register_cap_secure_mesh(void)
 
     const esp_console_cmd_t mesh_cmd = {
         .command = "mesh",
-        .help = "Secure-mesh inspection.\n"
+        .help = "Secure-mesh inspection and messaging.\n"
                 "Examples:\n"
                 " mesh --self\n"
-                " mesh --list\n",
+                " mesh --list\n"
+                " mesh send <to_node_id> <body>\n",
         .func = mesh_func,
         .argtable = &mesh_args,
     };

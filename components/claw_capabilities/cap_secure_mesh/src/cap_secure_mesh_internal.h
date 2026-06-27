@@ -43,6 +43,12 @@ esp_err_t cap_secure_mesh_store_upsert(const char *node_id, const char *public_k
 size_t cap_secure_mesh_store_count(void);
 size_t cap_secure_mesh_store_list(cap_secure_mesh_peer_t *out, size_t max);
 
+/**
+ * Look up a peer's public key by node_id. Copies the 130-hex key (+NUL) into
+ * @p out. Returns ESP_OK when found, ESP_ERR_NOT_FOUND otherwise.
+ */
+esp_err_t cap_secure_mesh_store_get_pubkey(const char *node_id, char *out, size_t out_cap);
+
 /* ── Announce verification (cap_secure_mesh.c) ───────────────────────── */
 
 /**
@@ -52,6 +58,28 @@ size_t cap_secure_mesh_store_list(cap_secure_mesh_peer_t *out, size_t max);
  * @return true when the announce binds the claimed node_id to its key.
  */
 bool cap_secure_mesh_verify_announce(const char *id_hex, const char *pk_hex);
+
+/* ── Signed messaging (cap_secure_mesh.c) ────────────────────────────── */
+
+/* Message envelope. The canonical signed string is, with '|' separators:
+ *     v|from|to|ts|nonce|body
+ * Both sender and receiver build this identical string from the typed fields;
+ * the body is last so it may contain any character without shifting field
+ * boundaries (v is numeric, from/to are 64-hex, ts numeric, nonce hex). */
+#define CAP_SECURE_MESH_MSG_VERSION   1
+#define CAP_SECURE_MESH_NONCE_BYTES   16
+#define CAP_SECURE_MESH_NONCE_HEX_LEN (CAP_SECURE_MESH_NONCE_BYTES * 2)
+/* Acceptable clock skew for ts (seconds). Anti-replay by nonce is 2B-hardening. */
+#define CAP_SECURE_MESH_TS_WINDOW_S   300
+/* Number of recent conversation entries kept in RAM. */
+#define CAP_SECURE_MESH_RECENT_MAX    16
+
+/**
+ * Record a conversation entry into the recent ring (newest overwrites oldest).
+ * @p preview is copied and truncated to CAP_SECURE_MESH_PREVIEW_LEN.
+ */
+void cap_secure_mesh_recent_add(const char *peer_node_id, uint8_t dir,
+                                int64_t ts, const char *preview);
 
 #ifdef __cplusplus
 }

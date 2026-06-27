@@ -220,3 +220,22 @@ size_t cap_secure_mesh_store_list(cap_secure_mesh_peer_t *out, size_t max)
     store_unlock();
     return n;
 }
+
+esp_err_t cap_secure_mesh_store_get_pubkey(const char *node_id, char *out, size_t out_cap)
+{
+    if (!node_id || !out || out_cap <= CAP_SECURE_MESH_PUBKEY_HEX_LEN || strlen(node_id) < 2) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_store.pool) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    store_lock();
+    peer_node_t *n = store_find_locked(node_id);
+    if (n) {
+        strlcpy(out, n->peer.public_key, out_cap);
+        ret = ESP_OK;
+    }
+    store_unlock();
+    return ret;
+}

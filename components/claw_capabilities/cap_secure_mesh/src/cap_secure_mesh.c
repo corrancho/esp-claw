@@ -22,6 +22,7 @@
 
 #include "cJSON.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -35,6 +36,8 @@ static const char *TAG = "secure_mesh";
 #define SECURE_MESH_NODE_TOPIC_LEN (sizeof(CAP_SECURE_MESH_TOPIC_NODE_PREFIX) + CAP_SECURE_MESH_NODE_ID_HEX_LEN)
 /* {"id":"<64>","pk":"<130>","ts":<digits>} -> ~230 bytes; round up generously. */
 #define SECURE_MESH_ANNOUNCE_BUF 320
+/* DER ECDSA P-256 sig hex is <=160 chars + NUL; matches ECC_SIG_HEX_MAX. */
+#define SECURE_MESH_SIG_HEX_CAP 200
 #define SECURE_MESH_TASK_TICK_MS 1000
 
 typedef struct {
@@ -179,6 +182,232 @@ done:
     cJSON_Delete(root);
 }
 
+/* ── Signed messaging (Layer 2B-core) ────────────────────────────────── */
+
+/* Recent conversation ring (RAM only). */
+static struct {
+    cap_secure_mesh_recent_t items[CAP_SECURE_MESH_RECENT_MAX];
+    int head;   /* next write slot */
+    int count;
+    SemaphoreHandle_t lock;
+} s_recent;
+
+void cap_secure_mesh_recent_add(const char *peer_node_id, uint8_t dir,
+                                int64_t ts, const char *preview)
+{
+    if (!peer_node_id) {
+        return;
+    }
+    if (s_recent.lock) {
+        xSemaphoreTake(s_recent.lock, portMAX_DELAY);
+    }
+    cap_secure_mesh_recent_t *e = &s_recent.items[s_recent.head];
+    strlcpy(e->peer_node_id, peer_node_id, sizeof(e->peer_node_id));
+    e->dir = dir;
+    e->ts = ts;
+    strlcpy(e->preview, preview ? preview : "", sizeof(e->preview));
+    s_recent.head = (s_recent.head + 1) % CAP_SECURE_MESH_RECENT_MAX;
+    if (s_recent.count < CAP_SECURE_MESH_RECENT_MAX) {
+        s_recent.count++;
+    }
+    if (s_recent.lock) {
+        xSemaphoreGive(s_recent.lock);
+    }
+}
+
+size_t cap_secure_mesh_recent_list(cap_secure_mesh_recent_t *out, size_t max)
+{
+    if (!out || max == 0) {
+        return 0;
+    }
+    if (s_recent.lock) {
+        xSemaphoreTake(s_recent.lock, portMAX_DELAY);
+    }
+    size_t n = 0;
+    for (int i = 0; i < s_recent.count && n < max; ++i) {
+        int idx = (s_recent.head - 1 - i + 2 * CAP_SECURE_MESH_RECENT_MAX)
+                  % CAP_SECURE_MESH_RECENT_MAX;
+        out[n++] = s_recent.items[idx];
+    }
+    if (s_recent.lock) {
+        xSemaphoreGive(s_recent.lock);
+    }
+    return n;
+}
+
+/* Build the canonical signed string "v|from|to|ts|nonce|body" into a fresh heap
+ * buffer. Returns NULL on OOM; *out_len gets the string length. */
+static char *build_canonical(int v, const char *from, const char *to,
+                             long long ts, const char *nonce, const char *body,
+                             size_t *out_len)
+{
+    size_t blen = body ? strlen(body) : 0;
+    size_t cap = 24 + 64 + 64 + CAP_SECURE_MESH_NONCE_HEX_LEN + blen + 8;
+    char *s = malloc(cap);
+    if (!s) {
+        return NULL;
+    }
+    int n = snprintf(s, cap, "%d|%s|%s|%lld|%s|%s",
+                     v, from, to, ts, nonce, body ? body : "");
+    if (n < 0 || (size_t)n >= cap) {
+        free(s);
+        return NULL;
+    }
+    if (out_len) {
+        *out_len = (size_t)n;
+    }
+    return s;
+}
+
+static void gen_nonce_hex(char *out)
+{
+    uint8_t b[CAP_SECURE_MESH_NONCE_BYTES];
+    static const char *hx = "0123456789abcdef";
+    esp_fill_random(b, sizeof(b));
+    for (int i = 0; i < CAP_SECURE_MESH_NONCE_BYTES; ++i) {
+        out[i * 2]     = hx[b[i] >> 4];
+        out[i * 2 + 1] = hx[b[i] & 0x0F];
+    }
+    out[CAP_SECURE_MESH_NONCE_HEX_LEN] = '\0';
+}
+
+esp_err_t cap_secure_mesh_send(const char *to_node_id, const char *body)
+{
+    if (!to_node_id || strlen(to_node_id) != CAP_SECURE_MESH_NODE_ID_HEX_LEN || !body) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_mesh.started || !s_mesh.client || !s_mesh.connected) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    int64_t ts = time(NULL);
+    char nonce[CAP_SECURE_MESH_NONCE_HEX_LEN + 1];
+    gen_nonce_hex(nonce);
+
+    size_t canon_len = 0;
+    char *canon = build_canonical(CAP_SECURE_MESH_MSG_VERSION, s_mesh.node_id,
+                                  to_node_id, (long long)ts, nonce, body, &canon_len);
+    if (!canon) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    char sig_hex[SECURE_MESH_SIG_HEX_CAP];
+    esp_err_t err = lua_module_ecc_sign((const uint8_t *)canon, canon_len,
+                                        sig_hex, sizeof(sig_hex));
+    free(canon);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "send: sign failed: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddNumberToObject(root, "v", CAP_SECURE_MESH_MSG_VERSION);
+    cJSON_AddStringToObject(root, "from", s_mesh.node_id);
+    cJSON_AddStringToObject(root, "to", to_node_id);
+    cJSON_AddNumberToObject(root, "ts", (double)ts);
+    cJSON_AddStringToObject(root, "nonce", nonce);
+    cJSON_AddStringToObject(root, "body", body);
+    cJSON_AddStringToObject(root, "sig", sig_hex);
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    char topic[SECURE_MESH_NODE_TOPIC_LEN];
+    snprintf(topic, sizeof(topic), "%s%s", CAP_SECURE_MESH_TOPIC_NODE_PREFIX, to_node_id);
+    int mid = esp_mqtt_client_publish(s_mesh.client, topic, json, 0, 0, false);
+    free(json);
+    if (mid < 0) {
+        return ESP_FAIL;
+    }
+
+    cap_secure_mesh_recent_add(to_node_id, CAP_SECURE_MESH_DIR_OUT, ts, body);
+    ESP_LOGI(TAG, "sent signed msg to %.16s...", to_node_id);
+    return ESP_OK;
+}
+
+/* Verify and accept (or drop) an incoming personal-mailbox message. */
+static void handle_mailbox(const char *payload)
+{
+    cJSON *root = cJSON_Parse(payload);
+    if (!root) {
+        ESP_LOGW(TAG, "mailbox: bad JSON");
+        return;
+    }
+
+    const cJSON *jv     = cJSON_GetObjectItemCaseSensitive(root, "v");
+    const cJSON *jfrom  = cJSON_GetObjectItemCaseSensitive(root, "from");
+    const cJSON *jto    = cJSON_GetObjectItemCaseSensitive(root, "to");
+    const cJSON *jts    = cJSON_GetObjectItemCaseSensitive(root, "ts");
+    const cJSON *jnonce = cJSON_GetObjectItemCaseSensitive(root, "nonce");
+    const cJSON *jbody  = cJSON_GetObjectItemCaseSensitive(root, "body");
+    const cJSON *jsig   = cJSON_GetObjectItemCaseSensitive(root, "sig");
+
+    if (!cJSON_IsNumber(jv) || !cJSON_IsString(jfrom) || !cJSON_IsString(jto) ||
+        !cJSON_IsNumber(jts) || !cJSON_IsString(jnonce) || !cJSON_IsString(jbody) ||
+        !cJSON_IsString(jsig)) {
+        ESP_LOGW(TAG, "mailbox: missing/invalid fields");
+        goto done;
+    }
+    if (jv->valueint != CAP_SECURE_MESH_MSG_VERSION) {
+        ESP_LOGW(TAG, "mailbox: unsupported version %d", jv->valueint);
+        goto done;
+    }
+    if (strcmp(jto->valuestring, s_mesh.node_id) != 0) {
+        ESP_LOGD(TAG, "mailbox: not addressed to us, dropping");
+        goto done;
+    }
+
+    /* Sender must be known so we have their public key to verify. */
+    char pubkey[CAP_SECURE_MESH_PUBKEY_HEX_LEN + 1];
+    if (cap_secure_mesh_store_get_pubkey(jfrom->valuestring, pubkey, sizeof(pubkey)) != ESP_OK) {
+        ESP_LOGW(TAG, "mailbox: unknown sender %.16s..., dropping", jfrom->valuestring);
+        goto done;
+    }
+
+    int64_t ts = (int64_t)jts->valuedouble;
+    size_t canon_len = 0;
+    char *canon = build_canonical(jv->valueint, jfrom->valuestring, jto->valuestring,
+                                  (long long)ts, jnonce->valuestring, jbody->valuestring,
+                                  &canon_len);
+    if (!canon) {
+        goto done;
+    }
+    bool valid = false;
+    lua_module_ecc_verify((const uint8_t *)canon, canon_len, jsig->valuestring, pubkey, &valid);
+    free(canon);
+    if (!valid) {
+        ESP_LOGW(TAG, "mailbox: bad signature from %.16s..., dropping", jfrom->valuestring);
+        goto done;
+    }
+
+    /* Loose timestamp check; strict anti-replay (nonce) is Layer 2B-hardening.
+     * Skip when the local clock is clearly unset (no SNTP yet). */
+    int64_t now = time(NULL);
+    if (now >= 1600000000) {
+        int64_t skew = now - ts;
+        if (skew < 0) {
+            skew = -skew;
+        }
+        if (skew > CAP_SECURE_MESH_TS_WINDOW_S) {
+            ESP_LOGW(TAG, "mailbox: ts out of window (%lld s), dropping", (long long)skew);
+            goto done;
+        }
+    } else {
+        ESP_LOGD(TAG, "mailbox: local clock unsynced, skipping ts check");
+    }
+
+    ESP_LOGI(TAG, "msg from %.16s...: %s", jfrom->valuestring, jbody->valuestring);
+    cap_secure_mesh_recent_add(jfrom->valuestring, CAP_SECURE_MESH_DIR_IN, ts, jbody->valuestring);
+
+done:
+    cJSON_Delete(root);
+}
+
 static void handle_mqtt_data(esp_mqtt_event_handle_t event)
 {
     /* Topic/payload are not NUL-terminated and large messages arrive in
@@ -204,8 +433,7 @@ static void handle_mqtt_data(esp_mqtt_event_handle_t event)
     if (strcmp(topic, CAP_SECURE_MESH_TOPIC_ANNOUNCE) == 0) {
         handle_announce(payload);
     } else if (strcmp(topic, s_mesh.node_topic) == 0) {
-        /* Layer 2B will process mailbox messages; for now just observe. */
-        ESP_LOGI(TAG, "mailbox rx (%d bytes) — handling deferred to 2B", event->data_len);
+        handle_mailbox(payload);
     }
 
     free(topic);
@@ -331,6 +559,10 @@ esp_err_t cap_secure_mesh_init(const cap_secure_mesh_config_t *config)
     if (err != ESP_OK) {
         settings_free();
         return err;
+    }
+
+    if (!s_recent.lock) {
+        s_recent.lock = xSemaphoreCreateMutex();
     }
 
     s_mesh.initialized = true;
