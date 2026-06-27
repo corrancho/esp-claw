@@ -63,7 +63,6 @@ export type NavNode = LeafNode | GroupNode;
 
 export const NAV_TREE: NavNode[] = [
   { kind: 'leaf', id: 'status', labelKey: 'navStatus', icon: IconStatus },
-  { kind: 'leaf', id: 'console', labelKey: 'navConsole', icon: IconConsole, gated: 'webConsole' },
   {
     kind: 'group',
     id: 'basic-settings',
@@ -81,6 +80,7 @@ export const NAV_TREE: NavNode[] = [
   { kind: 'leaf', id: 'capabilities', labelKey: 'navCapabilities', icon: IconCaps },
   { kind: 'leaf', id: 'skills', labelKey: 'navLuaModules', icon: IconSkills },
   { kind: 'leaf', id: 'files', labelKey: 'navFiles', icon: IconFiles },
+  { kind: 'leaf', id: 'console', labelKey: 'navConsole', icon: IconConsole, gated: 'webConsole' },
 ];
 
 export const LEAF_IDS = collectLeafIds(NAV_TREE);
