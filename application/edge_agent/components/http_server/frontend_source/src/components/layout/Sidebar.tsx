@@ -9,10 +9,12 @@ import {
   Search,
   Settings,
   SquareFunction,
+  Terminal,
   WifiPen,
 } from 'lucide-solid';
 import { createMemo, createSignal, For, Show, type Component } from 'solid-js';
 import { t } from '../../i18n';
+import { appStatus } from '../../state/config';
 import { isDirty, type TabId } from '../../state/dirty';
 import { StatusSummary } from './StatusBar';
 
@@ -29,6 +31,7 @@ const IconCaps: Component = () => <Blocks class={iconClass} />;
 const IconSkills: Component = () => <SquareFunction class={iconClass} />;
 const IconFiles: Component = () => <Folder class={iconClass} />;
 const IconWebIm: Component = () => <MessagesSquare class={iconClass} />;
+const IconConsole: Component = () => <Terminal class={iconClass} />;
 
 export type LeafNode = {
   kind: 'leaf';
@@ -43,8 +46,11 @@ export type LeafNode = {
     | 'navCapabilities'
     | 'navLuaModules'
     | 'navFiles'
-    | 'navWebIm';
+    | 'navWebIm'
+    | 'navConsole';
   icon: Component;
+  /** Hide this entry unless the matching runtime flag is on. */
+  gated?: 'webConsole';
 };
 export type GroupNode = {
   kind: 'group';
@@ -57,6 +63,7 @@ export type NavNode = LeafNode | GroupNode;
 
 export const NAV_TREE: NavNode[] = [
   { kind: 'leaf', id: 'status', labelKey: 'navStatus', icon: IconStatus },
+  { kind: 'leaf', id: 'console', labelKey: 'navConsole', icon: IconConsole, gated: 'webConsole' },
   {
     kind: 'group',
     id: 'basic-settings',
@@ -340,9 +347,11 @@ export const Sidebar: Component<SidebarProps> = (props) => {
         <ul class="flex flex-col gap-0.5 px-2">
           <For each={NAV_TREE}>
             {(node) => (
-              <li>
-                {node.kind === 'leaf' ? renderLeaf(node, { indent: false }) : renderGroup(node)}
-              </li>
+              <Show when={node.kind !== 'leaf' || node.gated !== 'webConsole' || appStatus()?.web_console}>
+                <li>
+                  {node.kind === 'leaf' ? renderLeaf(node, { indent: false }) : renderGroup(node)}
+                </li>
+              </Show>
             )}
           </For>
         </ul>

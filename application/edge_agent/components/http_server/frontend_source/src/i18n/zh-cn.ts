@@ -17,6 +17,7 @@ export const zhCn: Dict = {
   externalGithub: 'GitHub',
 
   navStatus: '系统状态',
+  navConsole: '控制台',
   navSystemSettings: '系统设置',
   navBasic: '基本设置',
   navLlm: 'LLM 设置',
@@ -311,4 +312,13 @@ export const zhCn: Dict = {
   setupWechatLoginRequired: '已添加微信，请先完成二维码登录后再继续。',
   setupRestartBanner: '配置已经完成，需重启设备后才能全部生效。',
   setupRestartNow: '立即重启',
+
+  consolePageSubtitle: '在浏览器中执行固件控制台命令。调试工具——任何能访问网页的人都可执行命令。',
+  consolePlaceholder: '输入命令，例如 help',
+  consoleSend: '发送',
+  consoleRunning: '执行中…',
+  consoleClear: '清空',
+  consoleEmpty: '暂无输出。输入命令并按回车。',
+  consoleTruncated: '… 输出已截断（4 KB 上限）',
+  consoleHint: '回车执行 · ↑/↓ 浏览历史',
 };

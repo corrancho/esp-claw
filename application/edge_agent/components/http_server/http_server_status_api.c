@@ -27,6 +27,9 @@ static esp_err_t status_handler(httpd_req_t *req)
     http_server_json_add_string(root, "ap_ssid", status.ap_ssid);
     http_server_json_add_string(root, "ap_ip", status.ap_ip);
     http_server_json_add_string(root, "wifi_mode", status.wifi_mode);
+#if CONFIG_APP_CLAW_WEB_CONSOLE
+    cJSON_AddBoolToObject(root, "web_console", true);
+#endif
     return http_server_send_json_response(req, root);
 }
 
