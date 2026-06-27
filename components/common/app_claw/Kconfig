@@ -114,6 +114,28 @@ menu "App Claw Config"
                 Enable the scheduler capability and keep app_claw's direct dependency
                 on cap_scheduler.
 
+        config APP_CLAW_CAP_SECURE_MESH
+            bool "Enable secure-mesh service (Layer 2A)"
+            select APP_CLAW_CAP_LUA
+            select APP_CLAW_LUA_MODULE_ECC
+            default n
+            help
+                Enable the secure-mesh background service: an always-on esp-mqtt
+                client that announces this node's ECC identity on claw/announce,
+                listens for and verifies other nodes' announces, and maintains an
+                in-RAM address book of known node_ids. Selects the ECC module so
+                its C identity API is available to the service.
+
+        config APP_CLAW_CAP_SECURE_MESH_MAX_PEERS
+            int "Secure-mesh address-book capacity (max peers)"
+            depends on APP_CLAW_CAP_SECURE_MESH
+            default 1000
+            help
+                Maximum number of known peers held in the secure-mesh address
+                book. The book is a chained hash table allocated in PSRAM, so a
+                large value is cheap; on overflow the least-recently-seen peer is
+                evicted. Requires PSRAM (CONFIG_SPIRAM).
+
         config APP_CLAW_CAP_LUA
             bool "Enable Lua capability"
             default y

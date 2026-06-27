@@ -117,3 +117,6 @@ CONFIG_APP_CLAW_LUA_MODULE_ECC=y
 
 # Enable MQTT Lua module
 CONFIG_APP_CLAW_LUA_MODULE_MQTT=y
+
+# Enable secure-mesh service (Layer 2A)
+CONFIG_APP_CLAW_CAP_SECURE_MESH=y

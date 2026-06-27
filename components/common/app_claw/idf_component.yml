@@ -64,6 +64,11 @@ dependencies:
       - if: $CONFIG{APP_CLAW_CAP_SCHEDULER} == True
     path: ../../claw_capabilities/cap_scheduler
 
+  cap_secure_mesh:
+    rules:
+      - if: $CONFIG{APP_CLAW_CAP_SECURE_MESH} == True
+    path: ../../claw_capabilities/cap_secure_mesh
+
   cap_session_mgr:
     rules:
       - if: $CONFIG{APP_CLAW_CAP_SESSION_MGR} == True
