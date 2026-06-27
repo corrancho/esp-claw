@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 #include "lua.h"
 #include "esp_err.h"
 
@@ -39,3 +42,32 @@ esp_err_t lua_module_ecc_get_node_id(char *buf, size_t buf_len);
  * not been loaded yet.
  */
 esp_err_t lua_module_ecc_get_public_key(char *buf, size_t buf_len);
+
+/**
+ * Sign a message with the device private key (C API, mirrors ecc.sign).
+ *
+ * Signs SHA-256(msg) with ECDSA P-256 and writes the DER-encoded signature as a
+ * hex string (NUL-terminated) into sig_hex_out. sig_hex_cap must be >= 161
+ * (80-byte DER max * 2 + 1). The private key is loaded from NVS, used and zeroed
+ * internally; it never leaves the device.
+ *
+ * Returns ESP_ERR_INVALID_STATE when the identity is not loaded, ESP_ERR_NO_MEM
+ * on allocation failure, ESP_FAIL on a crypto error, or ESP_OK on success.
+ */
+esp_err_t lua_module_ecc_sign(const uint8_t *msg, size_t msg_len,
+                              char *sig_hex_out, size_t sig_hex_cap);
+
+/**
+ * Verify a signature over a message with a given public key (C API, mirrors
+ * ecc.verify).
+ *
+ *   sig_hex    : DER-encoded ECDSA P-256 signature hex (output of *_sign).
+ *   pubkey_hex : 130-char hex of an uncompressed P-256 key.
+ *
+ * Sets *out_valid to true only when the signature is valid. Returns ESP_OK when
+ * verification ran (regardless of the result) or ESP_ERR_INVALID_ARG when an
+ * input is malformed (in which case *out_valid is set to false).
+ */
+esp_err_t lua_module_ecc_verify(const uint8_t *msg, size_t msg_len,
+                                const char *sig_hex, const char *pubkey_hex,
+                                bool *out_valid);

@@ -322,27 +322,24 @@ static int l_get_public_key(lua_State *L)
 }
 
 /**
- * ecc.sign(message) -> sig_hex | nil, errmsg
- *
- * Signs SHA-256(message) with the device private key.
- * Returns the DER-encoded ECDSA P-256 signature as a hex string.
- * The private key is loaded from NVS, used, and zeroed immediately.
+ * C-level ECDSA P-256 sign. Signs SHA-256(msg) with the device private key and
+ * writes the DER-encoded signature as hex into sig_hex_out. The private key is
+ * loaded from NVS, used, and zeroed immediately. Shared by ecc.sign (Lua) and
+ * external C callers.
  */
-static int l_sign(lua_State *L)
+esp_err_t lua_module_ecc_sign(const uint8_t *msg, size_t msg_len,
+                              char *sig_hex_out, size_t sig_hex_cap)
 {
-    size_t      msg_len;
-    const char *msg        = luaL_checklstring(L, 1, &msg_len);
-    int         rc         = 2;
-    int         mret       = 0;
-    esp_err_t   err;
-    nvs_handle_t nvs       = 0;
-    bool        nvs_opened = false;
-    size_t      priv_len;
-    uint8_t     hash[ECC_NODE_ID_LEN];
-    uint8_t     sig[ECC_SIG_DER_MAX];
-    size_t      sig_len    = 0;
-    char        sig_hex[ECC_SIG_HEX_MAX];
-    uint8_t    *priv_raw   = NULL;
+    esp_err_t    ret        = ESP_FAIL;
+    int          mret       = 0;
+    esp_err_t    err;
+    nvs_handle_t nvs        = 0;
+    bool         nvs_opened = false;
+    size_t       priv_len;
+    uint8_t      hash[ECC_NODE_ID_LEN];
+    uint8_t      sig[ECC_SIG_DER_MAX];
+    size_t       sig_len    = 0;
+    uint8_t     *priv_raw   = NULL;
 
     mbedtls_entropy_context  *entropy  = NULL;
     mbedtls_ctr_drbg_context *ctr_drbg = NULL;
@@ -351,8 +348,11 @@ static int l_sign(lua_State *L)
     mbedtls_ecdsa_init(&ctx);
 
     if (!s_loaded) {
-        lua_pushnil(L);
-        lua_pushstring(L, "identity not loaded; call ecc.ensure_identity() first");
+        ret = ESP_ERR_INVALID_STATE;
+        goto cleanup;
+    }
+    if (!msg || !sig_hex_out || sig_hex_cap < ECC_SIG_HEX_MAX) {
+        ret = ESP_ERR_INVALID_ARG;
         goto cleanup;
     }
 
@@ -360,8 +360,7 @@ static int l_sign(lua_State *L)
     ctr_drbg = malloc(sizeof(mbedtls_ctr_drbg_context));
     priv_raw = malloc(ECC_PRIV_RAW_LEN);
     if (!entropy || !ctr_drbg || !priv_raw) {
-        lua_pushnil(L);
-        lua_pushstring(L, "out of memory");
+        ret = ESP_ERR_NO_MEM;
         goto cleanup;
     }
     mbedtls_entropy_init(entropy);
@@ -370,16 +369,14 @@ static int l_sign(lua_State *L)
     mret = mbedtls_ctr_drbg_seed(ctr_drbg, mbedtls_entropy_func, entropy,
                                   (const uint8_t *)"ecc_sign", 8);
     if (mret != 0) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "rng seed: -0x%04X", (unsigned)-mret);
+        ESP_LOGE(TAG, "rng seed: -0x%04X", (unsigned)-mret);
         goto cleanup;
     }
 
     /* Load private scalar from NVS */
     err = nvs_open(ECC_NVS_NAMESPACE, NVS_READONLY, &nvs);
     if (err != ESP_OK) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "nvs open: %s", esp_err_to_name(err));
+        ret = err;
         goto cleanup;
     }
     nvs_opened = true;
@@ -388,8 +385,7 @@ static int l_sign(lua_State *L)
     nvs_close(nvs);
     nvs_opened = false;
     if (err != ESP_OK || priv_len != ECC_PRIV_RAW_LEN) {
-        lua_pushnil(L);
-        lua_pushstring(L, "private key not found in NVS");
+        ret = ESP_ERR_NVS_NOT_FOUND;
         goto cleanup;
     }
 
@@ -397,8 +393,7 @@ static int l_sign(lua_State *L)
     mret = mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp),
                                    MBEDTLS_ECP_DP_SECP256R1);
     if (mret != 0) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "group load: -0x%04X", (unsigned)-mret);
+        ESP_LOGE(TAG, "group load: -0x%04X", (unsigned)-mret);
         goto cleanup;
     }
     mret = mbedtls_mpi_read_binary(&ctx.MBEDTLS_PRIVATE(d),
@@ -406,8 +401,7 @@ static int l_sign(lua_State *L)
     /* Zero the private scalar in the heap buffer immediately after loading */
     mbedtls_platform_zeroize(priv_raw, ECC_PRIV_RAW_LEN);
     if (mret != 0) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "mpi read: -0x%04X", (unsigned)-mret);
+        ESP_LOGE(TAG, "mpi read: -0x%04X", (unsigned)-mret);
         goto cleanup;
     }
     /* Set Q (cached public key) — required for mbedTLS consistency checks */
@@ -415,28 +409,25 @@ static int l_sign(lua_State *L)
                                           &ctx.MBEDTLS_PRIVATE(Q),
                                           s_pub_raw, ECC_PUB_RAW_LEN);
     if (mret != 0) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "point read: -0x%04X", (unsigned)-mret);
+        ESP_LOGE(TAG, "point read: -0x%04X", (unsigned)-mret);
         goto cleanup;
     }
 
     /* SHA-256(message), then ECDSA sign */
     mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-               (const uint8_t *)msg, msg_len, hash);
+               msg, msg_len, hash);
 
     mret = mbedtls_ecdsa_write_signature(&ctx, MBEDTLS_MD_SHA256,
                                           hash, sizeof(hash),
                                           sig, sizeof(sig), &sig_len,
                                           mbedtls_ctr_drbg_random, ctr_drbg);
     if (mret != 0) {
-        lua_pushnil(L);
-        lua_pushfstring(L, "sign: -0x%04X", (unsigned)-mret);
+        ESP_LOGE(TAG, "sign: -0x%04X", (unsigned)-mret);
         goto cleanup;
     }
 
-    bytes_to_hex(sig, sig_len, sig_hex, sizeof(sig_hex));
-    lua_pushstring(L, sig_hex);
-    rc = 1;
+    bytes_to_hex(sig, sig_len, sig_hex_out, sig_hex_cap);
+    ret = ESP_OK;
 
 cleanup:
     if (nvs_opened) {
@@ -455,16 +446,94 @@ cleanup:
         mbedtls_entropy_free(entropy);
         free(entropy);
     }
-    return rc;
+    return ret;
+}
+
+/**
+ * ecc.sign(message) -> sig_hex | nil, errmsg
+ *
+ * Thin Lua wrapper over lua_module_ecc_sign().
+ */
+static int l_sign(lua_State *L)
+{
+    size_t      msg_len;
+    const char *msg = luaL_checklstring(L, 1, &msg_len);
+    char        sig_hex[ECC_SIG_HEX_MAX];
+
+    esp_err_t err = lua_module_ecc_sign((const uint8_t *)msg, msg_len,
+                                        sig_hex, sizeof(sig_hex));
+    if (err != ESP_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, esp_err_to_name(err));
+        return 2;
+    }
+    lua_pushstring(L, sig_hex);
+    return 1;
+}
+
+/**
+ * C-level ECDSA P-256 verify. Reconstructs the public key from pubkey_hex,
+ * hashes msg with SHA-256 and checks the DER signature. *out_valid is true only
+ * when the signature is valid. Shared by ecc.verify (Lua) and external callers.
+ */
+esp_err_t lua_module_ecc_verify(const uint8_t *msg, size_t msg_len,
+                                const char *sig_hex, const char *pubkey_hex,
+                                bool *out_valid)
+{
+    if (out_valid) {
+        *out_valid = false;
+    }
+    if (!msg || !sig_hex || !pubkey_hex || !out_valid) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    size_t sig_hex_len = strlen(sig_hex);
+    size_t pub_hex_len = strlen(pubkey_hex);
+    if (pub_hex_len != ECC_PUB_HEX_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (sig_hex_len == 0 || sig_hex_len % 2 != 0 ||
+        sig_hex_len > (size_t)(ECC_SIG_DER_MAX * 2)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t sig_der[ECC_SIG_DER_MAX];
+    uint8_t pub_raw[ECC_PUB_RAW_LEN];
+    uint8_t hash[ECC_NODE_ID_LEN];
+    size_t  sig_len = sig_hex_len / 2;
+    int     mret;
+
+    if (hex_to_bytes(sig_hex, sig_hex_len, sig_der, sizeof(sig_der)) != ESP_OK ||
+        hex_to_bytes(pubkey_hex, pub_hex_len, pub_raw, sizeof(pub_raw)) != ESP_OK) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    mbedtls_ecdsa_context ctx;
+    mbedtls_ecdsa_init(&ctx);
+
+    mret = mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp),
+                                   MBEDTLS_ECP_DP_SECP256R1);
+    if (mret == 0) {
+        mret = mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp),
+                                              &ctx.MBEDTLS_PRIVATE(Q),
+                                              pub_raw, ECC_PUB_RAW_LEN);
+    }
+    if (mret == 0) {
+        mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                   msg, msg_len, hash);
+        mret = mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash),
+                                            sig_der, sig_len);
+        *out_valid = (mret == 0);
+    }
+
+    mbedtls_ecdsa_free(&ctx);
+    return ESP_OK;
 }
 
 /**
  * ecc.verify(message, sig_hex, pub_key_hex) -> boolean
  *
- * Verifies an ECDSA P-256 signature.
- *   sig_hex     : DER-encoded signature hex (output of ecc.sign).
- *   pub_key_hex : 130-char hex of an uncompressed P-256 key (output of ecc.get_public_key).
- * Returns true if the signature is valid, false otherwise.
+ * Thin Lua wrapper over lua_module_ecc_verify().
  */
 static int l_verify(lua_State *L)
 {
@@ -481,47 +550,9 @@ static int l_verify(lua_State *L)
         return luaL_argerror(L, 2, "invalid signature hex length");
     }
 
-    uint8_t sig_der[ECC_SIG_DER_MAX];
-    uint8_t pub_raw[ECC_PUB_RAW_LEN];
-    uint8_t hash[ECC_NODE_ID_LEN];
-    size_t  sig_len = sig_hex_len / 2;
-    int     result  = 0;
-    int     mret;
-
-    if (hex_to_bytes(sig_hex, sig_hex_len, sig_der, sizeof(sig_der)) != ESP_OK) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-    if (hex_to_bytes(pub_hex, pub_hex_len, pub_raw, sizeof(pub_raw)) != ESP_OK) {
-        lua_pushboolean(L, 0);
-        return 1;
-    }
-
-    mbedtls_ecdsa_context ctx;
-    mbedtls_ecdsa_init(&ctx);
-
-    mret = mbedtls_ecp_group_load(&ctx.MBEDTLS_PRIVATE(grp),
-                                   MBEDTLS_ECP_DP_SECP256R1);
-    if (mret != 0) {
-        goto done;
-    }
-    mret = mbedtls_ecp_point_read_binary(&ctx.MBEDTLS_PRIVATE(grp),
-                                          &ctx.MBEDTLS_PRIVATE(Q),
-                                          pub_raw, ECC_PUB_RAW_LEN);
-    if (mret != 0) {
-        goto done;
-    }
-
-    mbedtls_md(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
-               (const uint8_t *)msg, msg_len, hash);
-
-    mret   = mbedtls_ecdsa_read_signature(&ctx, hash, sizeof(hash),
-                                           sig_der, sig_len);
-    result = (mret == 0) ? 1 : 0;
-
-done:
-    mbedtls_ecdsa_free(&ctx);
-    lua_pushboolean(L, result);
+    bool valid = false;
+    lua_module_ecc_verify((const uint8_t *)msg, msg_len, sig_hex, pub_hex, &valid);
+    lua_pushboolean(L, valid);
     return 1;
 }
 
