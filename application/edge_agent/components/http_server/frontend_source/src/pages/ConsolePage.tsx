@@ -1,34 +1,109 @@
-import { createEffect, createSignal, For, onMount, Show, type Component } from 'solid-js';
-import { execConsole, fetchConsoleState, setConsoleEnabled } from '../api/client';
+import {
+  createEffect,
+  createSignal,
+  For,
+  onCleanup,
+  onMount,
+  Show,
+  type Component,
+} from 'solid-js';
+import {
+  consoleWebSocketUrl,
+  execConsole,
+  fetchConsoleState,
+  setConsoleEnabled,
+} from '../api/client';
 import { pushToast } from '../state/toast';
 import { PageHeader } from '../components/ui/PageHeader';
 import { TabShell } from '../components/layout/TabShell';
 import { Button } from '../components/ui/Button';
 import { t } from '../i18n';
 
-type Entry = {
-  cmd: string;
-  output: string;
-  ret: number;
-  truncated?: boolean;
-  error?: boolean;
-};
+// One row in the unified output area. `kind` keeps live logs visually distinct
+// from command echoes and their responses.
+type Line =
+  | { kind: 'log'; text: string }
+  | { kind: 'cmd'; text: string }
+  | { kind: 'out'; text: string; error?: boolean; truncated?: boolean; ret?: number };
+
+const MAX_LINES = 1000;
 
 export const ConsolePage: Component = () => {
-  const [entries, setEntries] = createSignal<Entry[]>([]);
+  const [lines, setLines] = createSignal<Line[]>([]);
   const [input, setInput] = createSignal('');
   const [running, setRunning] = createSignal(false);
   const [enabled, setEnabled] = createSignal(false);
   const [toggling, setToggling] = createSignal(false);
+  const [paused, setPaused] = createSignal(false);
+  const [wsConnected, setWsConnected] = createSignal(false);
+
+  let ws: WebSocket | null = null;
+
+  const pushLine = (line: Line) => {
+    setLines((ls) => {
+      const next = ls.length >= MAX_LINES ? [...ls.slice(ls.length - MAX_LINES + 1), line] : [...ls, line];
+      return next;
+    });
+  };
+
+  const closeWs = () => {
+    if (ws) {
+      ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+      ws = null;
+    }
+    setWsConnected(false);
+  };
+
+  const openWs = () => {
+    if (ws || !enabled()) return;
+    try {
+      const socket = new WebSocket(consoleWebSocketUrl());
+      ws = socket;
+      socket.onopen = () => setWsConnected(true);
+      socket.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data as string);
+          if (msg?.type === 'history' && Array.isArray(msg.lines)) {
+            // Scrollback replayed on connect — like attaching a serial monitor.
+            for (const raw of msg.lines) {
+              if (typeof raw === 'string') pushLine({ kind: 'log', text: raw.replace(/\n$/, '') });
+            }
+          } else if (msg?.type === 'log' && typeof msg.line === 'string') {
+            // Lines already carry their own trailing newline from the firmware.
+            pushLine({ kind: 'log', text: msg.line.replace(/\n$/, '') });
+          }
+        } catch {
+          /* ignore malformed frame */
+        }
+      };
+      socket.onclose = () => {
+        if (ws === socket) ws = null;
+        setWsConnected(false);
+      };
+      socket.onerror = () => {
+        setWsConnected(false);
+      };
+    } catch {
+      setWsConnected(false);
+    }
+  };
 
   onMount(async () => {
     try {
       const s = await fetchConsoleState();
       setEnabled(!!s.enabled);
+      if (s.enabled) openWs();
     } catch {
       /* leave disabled */
     }
   });
+
+  onCleanup(() => closeWs());
 
   const toggle = async () => {
     if (toggling()) return;
@@ -37,6 +112,11 @@ export const ConsolePage: Component = () => {
       const next = !enabled();
       const res = await setConsoleEnabled(next);
       setEnabled(!!res.enabled);
+      if (res.enabled) {
+        openWs();
+      } else {
+        closeWs();
+      }
     } catch (err) {
       pushToast((err as Error)?.message ?? 'failed', 'error');
     } finally {
@@ -50,11 +130,11 @@ export const ConsolePage: Component = () => {
 
   let scrollRef: HTMLDivElement | undefined;
 
-  // Auto-scroll the output to the bottom whenever it grows.
+  // Auto-scroll to the bottom as the output grows, unless the user paused it.
   createEffect(() => {
-    entries();
+    lines();
     running();
-    if (scrollRef) {
+    if (scrollRef && !paused()) {
       scrollRef.scrollTop = scrollRef.scrollHeight;
     }
   });
@@ -67,17 +147,13 @@ export const ConsolePage: Component = () => {
     setHistIndex(-1);
     setInput('');
     setRunning(true);
+    pushLine({ kind: 'cmd', text: cmd });
     try {
       const res = await execConsole(cmd);
-      setEntries((e) => [
-        ...e,
-        { cmd, output: res.output ?? '', ret: res.ret ?? 0, truncated: res.truncated },
-      ]);
+      const out = res.output ?? '';
+      pushLine({ kind: 'out', text: out.replace(/\n$/, ''), ret: res.ret ?? 0, truncated: res.truncated });
     } catch (err) {
-      setEntries((e) => [
-        ...e,
-        { cmd, output: (err as Error)?.message ?? 'request failed', ret: -1, error: true },
-      ]);
+      pushLine({ kind: 'out', text: (err as Error)?.message ?? 'request failed', ret: -1, error: true });
     } finally {
       setRunning(false);
     }
@@ -110,7 +186,7 @@ export const ConsolePage: Component = () => {
     }
   };
 
-  const clear = () => setEntries([]);
+  const clear = () => setLines([]);
 
   return (
     <TabShell>
@@ -131,8 +207,16 @@ export const ConsolePage: Component = () => {
             <Button
               size="sm"
               variant="secondary"
+              active={paused()}
+              onClick={() => setPaused((p) => !p)}
+            >
+              {paused() ? t('consoleResume') : t('consolePause')}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
               onClick={clear}
-              disabled={entries().length === 0}
+              disabled={lines().length === 0}
             >
               {t('consoleClear')}
             </Button>
@@ -146,34 +230,42 @@ export const ConsolePage: Component = () => {
           class="h-[55vh] overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--color-border-subtle)] bg-[var(--color-bg-subtle)] p-3 font-mono text-[0.82rem] leading-relaxed"
         >
           <Show
-            when={entries().length > 0}
-            fallback={
-              <p class="text-[var(--color-text-muted)]">{t('consoleEmpty')}</p>
-            }
+            when={lines().length > 0}
+            fallback={<p class="text-[var(--color-text-muted)]">{t('consoleEmpty')}</p>}
           >
-            <For each={entries()}>
-              {(e) => (
-                <div class="mb-3">
+            <For each={lines()}>
+              {(l) => (
+                <Show when={l.kind === 'cmd'} fallback={
+                  <Show when={l.kind === 'out'} fallback={
+                    /* live log line */
+                    <pre class="whitespace-pre-wrap break-all m-0 text-[var(--color-text-muted)]">{(l as { text: string }).text}</pre>
+                  }>
+                    <div class="mb-2">
+                      <Show when={(l as { text: string }).text}>
+                        <pre
+                          class={`whitespace-pre-wrap break-all m-0 ${
+                            (l as { error?: boolean }).error
+                              ? 'text-[var(--color-orange)]'
+                              : 'text-[var(--color-text-primary)]'
+                          }`}
+                        >
+                          {(l as { text: string }).text}
+                        </pre>
+                      </Show>
+                      <Show when={(l as { truncated?: boolean }).truncated}>
+                        <div class="text-[var(--color-orange)] opacity-80">{t('consoleTruncated')}</div>
+                      </Show>
+                      <Show when={!(l as { error?: boolean }).error}>
+                        <div class="text-[var(--color-text-muted)] opacity-70">ret={(l as { ret?: number }).ret}</div>
+                      </Show>
+                    </div>
+                  </Show>
+                }>
                   <div class="text-[var(--color-accent)] break-all">
                     <span class="select-none opacity-60">$ </span>
-                    {e.cmd}
+                    {(l as { text: string }).text}
                   </div>
-                  <Show when={e.output}>
-                    <pre
-                      class={`whitespace-pre-wrap break-all m-0 ${
-                        e.error ? 'text-[var(--color-orange)]' : 'text-[var(--color-text-primary)]'
-                      }`}
-                    >
-                      {e.output}
-                    </pre>
-                  </Show>
-                  <Show when={e.truncated}>
-                    <div class="text-[var(--color-orange)] opacity-80">{t('consoleTruncated')}</div>
-                  </Show>
-                  <Show when={!e.error}>
-                    <div class="text-[var(--color-text-muted)] opacity-70">ret={e.ret}</div>
-                  </Show>
-                </div>
+                </Show>
               )}
             </For>
           </Show>
@@ -183,6 +275,10 @@ export const ConsolePage: Component = () => {
           <p class="text-[0.82rem] text-[var(--color-orange)] bg-[var(--color-orange)]/10 border border-[var(--color-orange)]/30 rounded-[var(--radius-sm)] px-3 py-2">
             {t('consoleDisabledNotice')}
           </p>
+        </Show>
+
+        <Show when={enabled() && !wsConnected()}>
+          <p class="text-[0.78rem] text-[var(--color-text-muted)]">{t('consoleWsDisconnected')}</p>
         </Show>
 
         <div class="flex items-center gap-2">

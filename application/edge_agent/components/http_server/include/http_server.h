@@ -59,6 +59,13 @@ esp_err_t http_server_start(void);
 esp_err_t http_server_stop(void);
 esp_err_t http_server_webim_bind_im(void);
 
+/* Start capturing the global ESP log into the web-console scrollback ring as
+ * early as possible (call near the top of app_main) so a connecting viewer sees
+ * boot logs too, like attaching a serial monitor. Idempotent; the UART/monitor
+ * sink stays intact. Only defined when CONFIG_APP_CLAW_WEB_CONSOLE is enabled.
+ * The buffered logs are exposed only to an authorised console client. */
+esp_err_t http_server_console_log_early_init(void);
+
 #ifdef __cplusplus
 }
 #endif

@@ -315,6 +315,12 @@ static void memory_monitor_task(void *arg)
 
 void app_main(void)
 {
+#if CONFIG_APP_CLAW_WEB_CONSOLE
+    /* Capture the global log into the web-console scrollback from the earliest
+     * point so a connecting viewer sees the full app-side boot, serial-like. */
+    http_server_console_log_early_init();
+#endif
+
     esp_log_level_set("esp-x509-crt-bundle", ESP_LOG_WARN);
     esp_log_level_set("http_reuse", ESP_LOG_WARN);
 

@@ -481,6 +481,14 @@ export function webimWebSocketUrl(): string {
   return `${proto}//${window.location.host}/ws/webim`;
 }
 
+export function consoleWebSocketUrl(): string {
+  if (typeof window === 'undefined') {
+    return 'ws://127.0.0.1/ws/console/logs';
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/console/logs`;
+}
+
 export async function sendWebimMessage(chatId: string, text: string, files: string[] = []) {
   return request<{ ok?: boolean }>(
     '/api/webim/send',
