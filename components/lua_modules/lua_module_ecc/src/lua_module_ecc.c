@@ -37,6 +37,7 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
+#include "mbedtls/ecdh.h"
 #include "mbedtls/ecdsa.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/entropy.h"
@@ -528,6 +529,134 @@ esp_err_t lua_module_ecc_verify(const uint8_t *msg, size_t msg_len,
 
     mbedtls_ecdsa_free(&ctx);
     return ESP_OK;
+}
+
+esp_err_t lua_module_ecc_ecdh(const char *peer_pubkey_hex,
+                              uint8_t *out_secret, size_t out_cap)
+{
+    esp_err_t    ret        = ESP_FAIL;
+    int          mret       = 0;
+    esp_err_t    err;
+    nvs_handle_t nvs        = 0;
+    bool         nvs_opened = false;
+    size_t       priv_len;
+    uint8_t     *priv_raw   = NULL;
+    uint8_t      peer_raw[ECC_PUB_RAW_LEN];
+
+    mbedtls_entropy_context  *entropy  = NULL;
+    mbedtls_ctr_drbg_context *ctr_drbg = NULL;
+    mbedtls_ecp_group  grp;
+    mbedtls_ecp_point  Q;       /* peer public point */
+    mbedtls_mpi        d;       /* our private scalar */
+    mbedtls_mpi        z;       /* shared secret (X coordinate) */
+
+    mbedtls_ecp_group_init(&grp);
+    mbedtls_ecp_point_init(&Q);
+    mbedtls_mpi_init(&d);
+    mbedtls_mpi_init(&z);
+
+    if (!s_loaded) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto cleanup;
+    }
+    if (!peer_pubkey_hex || !out_secret || out_cap < ECC_NODE_ID_LEN ||
+        strlen(peer_pubkey_hex) != ECC_PUB_HEX_LEN) {
+        ret = ESP_ERR_INVALID_ARG;
+        goto cleanup;
+    }
+    if (hex_to_bytes(peer_pubkey_hex, ECC_PUB_HEX_LEN, peer_raw, sizeof(peer_raw)) != ESP_OK) {
+        ret = ESP_ERR_INVALID_ARG;
+        goto cleanup;
+    }
+
+    entropy  = malloc(sizeof(mbedtls_entropy_context));
+    ctr_drbg = malloc(sizeof(mbedtls_ctr_drbg_context));
+    priv_raw = malloc(ECC_PRIV_RAW_LEN);
+    if (!entropy || !ctr_drbg || !priv_raw) {
+        ret = ESP_ERR_NO_MEM;
+        goto cleanup;
+    }
+    mbedtls_entropy_init(entropy);
+    mbedtls_ctr_drbg_init(ctr_drbg);
+    mret = mbedtls_ctr_drbg_seed(ctr_drbg, mbedtls_entropy_func, entropy,
+                                  (const uint8_t *)"ecc_ecdh", 8);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "rng seed: -0x%04X", (unsigned)-mret);
+        goto cleanup;
+    }
+
+    mret = mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "group load: -0x%04X", (unsigned)-mret);
+        goto cleanup;
+    }
+    mret = mbedtls_ecp_point_read_binary(&grp, &Q, peer_raw, ECC_PUB_RAW_LEN);
+    if (mret == 0) {
+        mret = mbedtls_ecp_check_pubkey(&grp, &Q);  /* reject off-curve points */
+    }
+    if (mret != 0) {
+        ESP_LOGW(TAG, "peer point invalid: -0x%04X", (unsigned)-mret);
+        ret = ESP_ERR_INVALID_ARG;
+        goto cleanup;
+    }
+
+    /* Load our private scalar from NVS, then zero the heap copy at once. */
+    err = nvs_open(ECC_NVS_NAMESPACE, NVS_READONLY, &nvs);
+    if (err != ESP_OK) {
+        ret = err;
+        goto cleanup;
+    }
+    nvs_opened = true;
+    priv_len   = ECC_PRIV_RAW_LEN;
+    err = nvs_get_blob(nvs, ECC_NVS_KEY_PRIV, priv_raw, &priv_len);
+    nvs_close(nvs);
+    nvs_opened = false;
+    if (err != ESP_OK || priv_len != ECC_PRIV_RAW_LEN) {
+        ret = ESP_ERR_NVS_NOT_FOUND;
+        goto cleanup;
+    }
+    mret = mbedtls_mpi_read_binary(&d, priv_raw, ECC_PRIV_RAW_LEN);
+    mbedtls_platform_zeroize(priv_raw, ECC_PRIV_RAW_LEN);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "mpi read: -0x%04X", (unsigned)-mret);
+        goto cleanup;
+    }
+
+    /* z = X coordinate of (d · Q): the raw ECDH shared secret. */
+    mret = mbedtls_ecdh_compute_shared(&grp, &z, &Q, &d,
+                                       mbedtls_ctr_drbg_random, ctr_drbg);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "ecdh: -0x%04X", (unsigned)-mret);
+        goto cleanup;
+    }
+    mret = mbedtls_mpi_write_binary(&z, out_secret, ECC_NODE_ID_LEN);
+    if (mret != 0) {
+        ESP_LOGE(TAG, "mpi write: -0x%04X", (unsigned)-mret);
+        goto cleanup;
+    }
+    ret = ESP_OK;
+
+cleanup:
+    if (nvs_opened) {
+        nvs_close(nvs);
+    }
+    if (priv_raw) {
+        mbedtls_platform_zeroize(priv_raw, ECC_PRIV_RAW_LEN);
+        free(priv_raw);
+    }
+    mbedtls_mpi_free(&d);
+    mbedtls_mpi_free(&z);     /* clears the shared secret from the mpi */
+    mbedtls_ecp_point_free(&Q);
+    mbedtls_ecp_group_free(&grp);
+    if (ctr_drbg) {
+        mbedtls_ctr_drbg_free(ctr_drbg);
+        free(ctr_drbg);
+    }
+    if (entropy) {
+        mbedtls_entropy_free(entropy);
+        free(entropy);
+    }
+    return ret;
 }
 
 /**

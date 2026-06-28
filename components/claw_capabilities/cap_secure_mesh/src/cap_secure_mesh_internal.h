@@ -49,6 +49,19 @@ size_t cap_secure_mesh_store_list(cap_secure_mesh_peer_t *out, size_t max);
  */
 esp_err_t cap_secure_mesh_store_get_pubkey(const char *node_id, char *out, size_t out_cap);
 
+/**
+ * Read a peer's cached AES-256 session key. Returns ESP_OK and copies 32 bytes
+ * into @p out (out_cap >= 32) when the key has been derived for this peer,
+ * ESP_ERR_NOT_FOUND when the peer is unknown or its key is not yet cached.
+ */
+esp_err_t cap_secure_mesh_store_get_aeskey(const char *node_id, uint8_t *out, size_t out_cap);
+
+/**
+ * Store a peer's derived AES-256 session key (32 bytes) and mark it ready.
+ * Returns ESP_ERR_NOT_FOUND when the peer is not in the address book.
+ */
+esp_err_t cap_secure_mesh_store_set_aeskey(const char *node_id, const uint8_t *key, size_t key_len);
+
 /* ── Announce verification (cap_secure_mesh.c) ───────────────────────── */
 
 /**
@@ -66,9 +79,21 @@ bool cap_secure_mesh_verify_announce(const char *id_hex, const char *pk_hex);
  * Both sender and receiver build this identical string from the typed fields;
  * the body is last so it may contain any character without shifting field
  * boundaries (v is numeric, from/to are 64-hex, ts numeric, nonce hex). */
-#define CAP_SECURE_MESH_MSG_VERSION   1
+#define CAP_SECURE_MESH_MSG_VERSION   1   /* v1: clear-text body (legacy) */
+#define CAP_SECURE_MESH_MSG_VERSION_ENC 2 /* v2: AES-256-GCM encrypted body */
 #define CAP_SECURE_MESH_NONCE_BYTES   16
 #define CAP_SECURE_MESH_NONCE_HEX_LEN (CAP_SECURE_MESH_NONCE_BYTES * 2)
+
+/* ── Layer 3 confidentiality (v2) ────────────────────────────────────────
+ * Per-peer AES-256 key = HKDF-SHA256(ECDH(our_priv, peer_pub)). The body is
+ * sealed with AES-256-GCM under a fresh 12-byte IV per message; the 16-byte GCM
+ * tag is appended to the ciphertext inside the signed "body_cifrado" field so
+ * the signature covers it. Canonical v2 string: v|from|to|ts|nonce|iv|enc_body */
+#define CAP_SECURE_MESH_AES_KEY_LEN   32
+#define CAP_SECURE_MESH_GCM_IV_LEN    12
+#define CAP_SECURE_MESH_GCM_IV_HEX_LEN (CAP_SECURE_MESH_GCM_IV_LEN * 2)
+#define CAP_SECURE_MESH_GCM_TAG_LEN   16
+#define CAP_SECURE_MESH_HKDF_INFO     "claw-mesh/v2/aes-256-gcm"
 /* Acceptable clock skew for ts (seconds): a message whose sender timestamp is
  * more than this away from local NTP time is rejected. Same value bounds how
  * long a nonce is remembered for anti-replay. */

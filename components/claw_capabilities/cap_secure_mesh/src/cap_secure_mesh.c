@@ -28,6 +28,10 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "lua_module_ecc.h"
+#include "mbedtls/gcm.h"
+#include "mbedtls/hkdf.h"
+#include "mbedtls/md.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 #include "mqtt_client.h"
 
@@ -301,20 +305,30 @@ static bool nonce_is_replay(const char *nonce)
     return replay;
 }
 
-/* Build the canonical signed string "v|from|to|ts|nonce|body" into a fresh heap
- * buffer. Returns NULL on OOM; *out_len gets the string length. */
+/* Build the canonical signed string into a fresh heap buffer. With iv==NULL it
+ * is the v1 form "v|from|to|ts|nonce|body"; with a non-NULL iv it is the v2 form
+ * "v|from|to|ts|nonce|iv|body" (body being the encrypted hex). Both peers build
+ * the identical string from the typed fields. Returns NULL on OOM; *out_len gets
+ * the string length. */
 static char *build_canonical(int v, const char *from, const char *to,
-                             long long ts, const char *nonce, const char *body,
-                             size_t *out_len)
+                             long long ts, const char *nonce, const char *iv,
+                             const char *body, size_t *out_len)
 {
     size_t blen = body ? strlen(body) : 0;
-    size_t cap = 24 + 64 + 64 + CAP_SECURE_MESH_NONCE_HEX_LEN + blen + 8;
+    size_t ivlen = iv ? strlen(iv) : 0;
+    size_t cap = 24 + 64 + 64 + CAP_SECURE_MESH_NONCE_HEX_LEN + ivlen + blen + 8;
     char *s = malloc(cap);
     if (!s) {
         return NULL;
     }
-    int n = snprintf(s, cap, "%d|%s|%s|%lld|%s|%s",
+    int n;
+    if (iv) {
+        n = snprintf(s, cap, "%d|%s|%s|%lld|%s|%s|%s",
+                     v, from, to, ts, nonce, iv, body ? body : "");
+    } else {
+        n = snprintf(s, cap, "%d|%s|%s|%lld|%s|%s",
                      v, from, to, ts, nonce, body ? body : "");
+    }
     if (n < 0 || (size_t)n >= cap) {
         free(s);
         return NULL;
@@ -323,6 +337,108 @@ static char *build_canonical(int v, const char *from, const char *to,
         *out_len = (size_t)n;
     }
     return s;
+}
+
+/* ── Layer 3: per-peer key derivation + AES-256-GCM ──────────────────────── */
+
+/* Fetch (or lazily derive and cache) the AES-256 session key for a peer.
+ * key = HKDF-SHA256(ECDH(our_priv, peer_pub)). The ECDH secret is computed once
+ * per peer and the derived key cached in the address book; later messages reuse
+ * it. out must hold CAP_SECURE_MESH_AES_KEY_LEN bytes. */
+static esp_err_t peer_aes_key(const char *peer_node_id, uint8_t *out_key)
+{
+    if (cap_secure_mesh_store_get_aeskey(peer_node_id, out_key,
+                                         CAP_SECURE_MESH_AES_KEY_LEN) == ESP_OK) {
+        return ESP_OK;   /* cache hit */
+    }
+
+    char peer_pub[CAP_SECURE_MESH_PUBKEY_HEX_LEN + 1];
+    if (cap_secure_mesh_store_get_pubkey(peer_node_id, peer_pub, sizeof(peer_pub)) != ESP_OK) {
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    uint8_t shared[CAP_SECURE_MESH_AES_KEY_LEN];   /* 32B ECDH X coordinate */
+    esp_err_t err = lua_module_ecc_ecdh(peer_pub, shared, sizeof(shared));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ecdh failed for %.16s...: %s", peer_node_id, esp_err_to_name(err));
+        return err;
+    }
+
+    const mbedtls_md_info_t *md = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    int mret = mbedtls_hkdf(md, NULL, 0, shared, sizeof(shared),
+                            (const uint8_t *)CAP_SECURE_MESH_HKDF_INFO,
+                            strlen(CAP_SECURE_MESH_HKDF_INFO),
+                            out_key, CAP_SECURE_MESH_AES_KEY_LEN);
+    mbedtls_platform_zeroize(shared, sizeof(shared));
+    if (mret != 0) {
+        ESP_LOGE(TAG, "hkdf: -0x%04X", (unsigned)-mret);
+        return ESP_FAIL;
+    }
+
+    cap_secure_mesh_store_set_aeskey(peer_node_id, out_key, CAP_SECURE_MESH_AES_KEY_LEN);
+    return ESP_OK;
+}
+
+/* AES-256-GCM seal: ct||tag written to out (caller sizes it >= pt_len+16).
+ * *out_len = pt_len + CAP_SECURE_MESH_GCM_TAG_LEN. */
+static esp_err_t aes_gcm_seal(const uint8_t *key, const uint8_t *iv,
+                              const uint8_t *pt, size_t pt_len,
+                              uint8_t *out, size_t *out_len)
+{
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    esp_err_t ret = ESP_FAIL;
+
+    if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key,
+                           CAP_SECURE_MESH_AES_KEY_LEN * 8) != 0) {
+        goto out;
+    }
+    if (mbedtls_gcm_crypt_and_tag(&gcm, MBEDTLS_GCM_ENCRYPT, pt_len,
+                                  iv, CAP_SECURE_MESH_GCM_IV_LEN,
+                                  NULL, 0, pt, out,
+                                  CAP_SECURE_MESH_GCM_TAG_LEN,
+                                  out + pt_len) != 0) {
+        goto out;
+    }
+    *out_len = pt_len + CAP_SECURE_MESH_GCM_TAG_LEN;
+    ret = ESP_OK;
+out:
+    mbedtls_gcm_free(&gcm);
+    return ret;
+}
+
+/* AES-256-GCM open: in holds ct||tag (in_len includes the 16-byte tag). Writes
+ * the plaintext to out (caller sizes it >= in_len-16). Returns ESP_FAIL when the
+ * tag does not verify (tampering or wrong key). */
+static esp_err_t aes_gcm_open(const uint8_t *key, const uint8_t *iv,
+                              const uint8_t *in, size_t in_len,
+                              uint8_t *out, size_t *out_len)
+{
+    if (in_len < CAP_SECURE_MESH_GCM_TAG_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    size_t ct_len = in_len - CAP_SECURE_MESH_GCM_TAG_LEN;
+    const uint8_t *tag = in + ct_len;
+
+    mbedtls_gcm_context gcm;
+    mbedtls_gcm_init(&gcm);
+    esp_err_t ret = ESP_FAIL;
+
+    if (mbedtls_gcm_setkey(&gcm, MBEDTLS_CIPHER_ID_AES, key,
+                           CAP_SECURE_MESH_AES_KEY_LEN * 8) != 0) {
+        goto out;
+    }
+    if (mbedtls_gcm_auth_decrypt(&gcm, ct_len,
+                                 iv, CAP_SECURE_MESH_GCM_IV_LEN,
+                                 NULL, 0, tag, CAP_SECURE_MESH_GCM_TAG_LEN,
+                                 in, out) != 0) {
+        goto out;   /* tag mismatch */
+    }
+    *out_len = ct_len;
+    ret = ESP_OK;
+out:
+    mbedtls_gcm_free(&gcm);
+    return ret;
 }
 
 static void gen_nonce_hex(char *out)
@@ -346,37 +462,77 @@ esp_err_t cap_secure_mesh_send(const char *to_node_id, const char *body)
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* v2: derive (or reuse) the per-peer key. Requires the peer's pubkey, so the
+     * recipient must be known (announced) before we can encrypt to it. */
+    uint8_t key[CAP_SECURE_MESH_AES_KEY_LEN];
+    esp_err_t err = peer_aes_key(to_node_id, key);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "send: no session key for %.16s... (peer unknown?)", to_node_id);
+        mbedtls_platform_zeroize(key, sizeof(key));
+        return err;
+    }
+
     int64_t ts = time(NULL);
     char nonce[CAP_SECURE_MESH_NONCE_HEX_LEN + 1];
     gen_nonce_hex(nonce);
 
+    /* Fresh 12-byte IV per message (independent of the anti-replay nonce). */
+    uint8_t iv[CAP_SECURE_MESH_GCM_IV_LEN];
+    char iv_hex[CAP_SECURE_MESH_GCM_IV_HEX_LEN + 1];
+    esp_fill_random(iv, sizeof(iv));
+    bytes_to_hex(iv, sizeof(iv), iv_hex);
+
+    /* Seal the body: ct||tag, then hex-encode for the JSON "body" field. */
+    size_t body_len = strlen(body);
+    size_t sealed_len = 0;
+    uint8_t *sealed = malloc(body_len + CAP_SECURE_MESH_GCM_TAG_LEN);
+    char *enc_hex = malloc((body_len + CAP_SECURE_MESH_GCM_TAG_LEN) * 2 + 1);
+    if (!sealed || !enc_hex) {
+        free(sealed); free(enc_hex);
+        mbedtls_platform_zeroize(key, sizeof(key));
+        return ESP_ERR_NO_MEM;
+    }
+    err = aes_gcm_seal(key, iv, (const uint8_t *)body, body_len, sealed, &sealed_len);
+    mbedtls_platform_zeroize(key, sizeof(key));
+    if (err != ESP_OK) {
+        free(sealed); free(enc_hex);
+        ESP_LOGE(TAG, "send: gcm seal failed");
+        return err;
+    }
+    bytes_to_hex(sealed, sealed_len, enc_hex);
+    free(sealed);
+
     size_t canon_len = 0;
-    char *canon = build_canonical(CAP_SECURE_MESH_MSG_VERSION, s_mesh.node_id,
-                                  to_node_id, (long long)ts, nonce, body, &canon_len);
+    char *canon = build_canonical(CAP_SECURE_MESH_MSG_VERSION_ENC, s_mesh.node_id,
+                                  to_node_id, (long long)ts, nonce, iv_hex, enc_hex, &canon_len);
     if (!canon) {
+        free(enc_hex);
         return ESP_ERR_NO_MEM;
     }
 
     char sig_hex[SECURE_MESH_SIG_HEX_CAP];
-    esp_err_t err = lua_module_ecc_sign((const uint8_t *)canon, canon_len,
-                                        sig_hex, sizeof(sig_hex));
+    err = lua_module_ecc_sign((const uint8_t *)canon, canon_len, sig_hex, sizeof(sig_hex));
     free(canon);
     if (err != ESP_OK) {
+        free(enc_hex);
         ESP_LOGE(TAG, "send: sign failed: %s", esp_err_to_name(err));
         return err;
     }
 
     cJSON *root = cJSON_CreateObject();
     if (!root) {
+        free(enc_hex);
         return ESP_ERR_NO_MEM;
     }
-    cJSON_AddNumberToObject(root, "v", CAP_SECURE_MESH_MSG_VERSION);
+    cJSON_AddNumberToObject(root, "v", CAP_SECURE_MESH_MSG_VERSION_ENC);
     cJSON_AddStringToObject(root, "from", s_mesh.node_id);
     cJSON_AddStringToObject(root, "to", to_node_id);
     cJSON_AddNumberToObject(root, "ts", (double)ts);
     cJSON_AddStringToObject(root, "nonce", nonce);
-    cJSON_AddStringToObject(root, "body", body);
+    cJSON_AddStringToObject(root, "iv", iv_hex);
+    cJSON_AddStringToObject(root, "body", enc_hex);
     cJSON_AddStringToObject(root, "sig", sig_hex);
+    free(enc_hex);
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     if (!json) {
@@ -391,8 +547,9 @@ esp_err_t cap_secure_mesh_send(const char *to_node_id, const char *body)
         return ESP_FAIL;
     }
 
+    /* Recent ring stores our own plaintext for the local conversation view. */
     cap_secure_mesh_recent_add(to_node_id, CAP_SECURE_MESH_DIR_OUT, ts, body);
-    ESP_LOGI(TAG, "sent signed msg to %.16s...", to_node_id);
+    ESP_LOGI(TAG, "sent encrypted msg to %.16s...", to_node_id);
     return ESP_OK;
 }
 
@@ -410,8 +567,10 @@ static void handle_mailbox(const char *payload)
     const cJSON *jto    = cJSON_GetObjectItemCaseSensitive(root, "to");
     const cJSON *jts    = cJSON_GetObjectItemCaseSensitive(root, "ts");
     const cJSON *jnonce = cJSON_GetObjectItemCaseSensitive(root, "nonce");
+    const cJSON *jiv    = cJSON_GetObjectItemCaseSensitive(root, "iv");
     const cJSON *jbody  = cJSON_GetObjectItemCaseSensitive(root, "body");
     const cJSON *jsig   = cJSON_GetObjectItemCaseSensitive(root, "sig");
+    char *plain = NULL;   /* decrypted v2 body, freed at done */
 
     if (!cJSON_IsNumber(jv) || !cJSON_IsString(jfrom) || !cJSON_IsString(jto) ||
         !cJSON_IsNumber(jts) || !cJSON_IsString(jnonce) || !cJSON_IsString(jbody) ||
@@ -419,8 +578,15 @@ static void handle_mailbox(const char *payload)
         ESP_LOGW(TAG, "mailbox: missing/invalid fields");
         goto done;
     }
-    if (jv->valueint != CAP_SECURE_MESH_MSG_VERSION) {
+    /* Accept clear-text v1 and encrypted v2 (compat during development). */
+    bool encrypted = (jv->valueint == CAP_SECURE_MESH_MSG_VERSION_ENC);
+    if (jv->valueint != CAP_SECURE_MESH_MSG_VERSION && !encrypted) {
         ESP_LOGW(TAG, "mailbox: unsupported version %d", jv->valueint);
+        goto done;
+    }
+    /* v2 carries the GCM IV; it is part of the signed canonical string. */
+    if (encrypted && !cJSON_IsString(jiv)) {
+        ESP_LOGW(TAG, "mailbox: v2 message missing iv, dropping");
         goto done;
     }
     if (strcmp(jto->valuestring, s_mesh.node_id) != 0) {
@@ -438,8 +604,9 @@ static void handle_mailbox(const char *payload)
     int64_t ts = (int64_t)jts->valuedouble;
     size_t canon_len = 0;
     char *canon = build_canonical(jv->valueint, jfrom->valuestring, jto->valuestring,
-                                  (long long)ts, jnonce->valuestring, jbody->valuestring,
-                                  &canon_len);
+                                  (long long)ts, jnonce->valuestring,
+                                  encrypted ? jiv->valuestring : NULL,
+                                  jbody->valuestring, &canon_len);
     if (!canon) {
         goto done;
     }
@@ -451,8 +618,8 @@ static void handle_mailbox(const char *payload)
         goto done;
     }
 
-    /* Loose timestamp check; strict anti-replay (nonce) is Layer 2B-hardening.
-     * Skip when the local clock is clearly unset (no SNTP yet). */
+    /* Loose timestamp check; skip when the local clock is clearly unset (no
+     * SNTP yet) — nonce dedup below still protects against replay. */
     int64_t now = time(NULL);
     if (now >= 1600000000) {
         int64_t skew = now - ts;
@@ -474,10 +641,51 @@ static void handle_mailbox(const char *payload)
         goto done;
     }
 
-    ESP_LOGI(TAG, "msg from %.16s...: %s", jfrom->valuestring, jbody->valuestring);
-    cap_secure_mesh_recent_add(jfrom->valuestring, CAP_SECURE_MESH_DIR_IN, ts, jbody->valuestring);
+    /* Confidentiality (v2): decrypt only after authenticity + replay checks
+     * pass. body = hex(ciphertext || 16-byte GCM tag); iv travels in clear. */
+    const char *body_plain = jbody->valuestring;
+    if (encrypted) {
+        size_t enc_hex_len = strlen(jbody->valuestring);
+        uint8_t iv[CAP_SECURE_MESH_GCM_IV_LEN];
+        if (enc_hex_len % 2 != 0 ||
+            (enc_hex_len / 2) < CAP_SECURE_MESH_GCM_TAG_LEN ||
+            !hex_to_bytes(jiv->valuestring, CAP_SECURE_MESH_GCM_IV_LEN, iv)) {
+            ESP_LOGW(TAG, "mailbox: malformed iv/body, dropping");
+            goto done;
+        }
+        size_t enc_len = enc_hex_len / 2;
+        uint8_t *enc = malloc(enc_len);
+        plain = malloc(enc_len - CAP_SECURE_MESH_GCM_TAG_LEN + 1);
+        uint8_t key[CAP_SECURE_MESH_AES_KEY_LEN];
+        if (!enc || !plain) {
+            free(enc);
+            goto done;
+        }
+        if (!hex_to_bytes(jbody->valuestring, enc_len, enc)) {
+            free(enc);
+            ESP_LOGW(TAG, "mailbox: body not hex, dropping");
+            goto done;
+        }
+        esp_err_t kerr = peer_aes_key(jfrom->valuestring, key);
+        size_t plain_len = 0;
+        esp_err_t derr = (kerr == ESP_OK)
+                       ? aes_gcm_open(key, iv, enc, enc_len, (uint8_t *)plain, &plain_len)
+                       : kerr;
+        mbedtls_platform_zeroize(key, sizeof(key));
+        free(enc);
+        if (derr != ESP_OK) {
+            ESP_LOGW(TAG, "mailbox: decrypt/auth failed from %.16s..., dropping", jfrom->valuestring);
+            goto done;
+        }
+        plain[plain_len] = '\0';
+        body_plain = plain;
+    }
+
+    ESP_LOGI(TAG, "msg from %.16s...: %s", jfrom->valuestring, body_plain);
+    cap_secure_mesh_recent_add(jfrom->valuestring, CAP_SECURE_MESH_DIR_IN, ts, body_plain);
 
 done:
+    free(plain);
     cJSON_Delete(root);
 }
 

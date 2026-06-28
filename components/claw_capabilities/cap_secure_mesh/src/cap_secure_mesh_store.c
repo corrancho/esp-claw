@@ -21,6 +21,7 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "mbedtls/platform_util.h"
 
 static const char *TAG = "secure_mesh_store";
 
@@ -186,6 +187,10 @@ esp_err_t cap_secure_mesh_store_upsert(const char *node_id, const char *public_k
         node->next = s_store.buckets[b];
         s_store.buckets[b] = node;
         s_store.count++;
+        /* Fresh slot (possibly reused from an evicted peer): drop any stale
+         * session key so it is re-derived for this new identity. */
+        node->peer.aes_ready = false;
+        mbedtls_platform_zeroize(node->peer.aes_key, sizeof(node->peer.aes_key));
     }
 
     strlcpy(node->peer.node_id, node_id, sizeof(node->peer.node_id));
@@ -194,6 +199,47 @@ esp_err_t cap_secure_mesh_store_upsert(const char *node_id, const char *public_k
 
     store_unlock();
     return ESP_OK;
+}
+
+esp_err_t cap_secure_mesh_store_get_aeskey(const char *node_id, uint8_t *out, size_t out_cap)
+{
+    if (!node_id || !out || out_cap < CAP_SECURE_MESH_AES_KEY_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_store.pool) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    store_lock();
+    peer_node_t *node = store_find_locked(node_id);
+    if (node && node->peer.aes_ready) {
+        memcpy(out, node->peer.aes_key, CAP_SECURE_MESH_AES_KEY_LEN);
+        ret = ESP_OK;
+    }
+    store_unlock();
+    return ret;
+}
+
+esp_err_t cap_secure_mesh_store_set_aeskey(const char *node_id, const uint8_t *key, size_t key_len)
+{
+    if (!node_id || !key || key_len != CAP_SECURE_MESH_AES_KEY_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_store.pool) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = ESP_ERR_NOT_FOUND;
+    store_lock();
+    peer_node_t *node = store_find_locked(node_id);
+    if (node) {
+        memcpy(node->peer.aes_key, key, CAP_SECURE_MESH_AES_KEY_LEN);
+        node->peer.aes_ready = true;
+        ret = ESP_OK;
+    }
+    store_unlock();
+    return ret;
 }
 
 size_t cap_secure_mesh_store_count(void)

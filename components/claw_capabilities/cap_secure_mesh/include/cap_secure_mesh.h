@@ -47,6 +47,11 @@ typedef struct {
     char node_id[CAP_SECURE_MESH_NODE_ID_HEX_LEN + 1];
     char public_key[CAP_SECURE_MESH_PUBKEY_HEX_LEN + 1];
     int64_t last_seen_ms;            /*!< esp_timer ms when the last valid announce arrived. */
+    /* Cached AES-256 key = HKDF(ECDH(our_priv, this peer's pubkey)). Derived
+     * lazily on first v2 message and reused (pubkey is fixed for a node_id).
+     * Lives in the PSRAM address book; never persisted. */
+    uint8_t aes_key[32];
+    bool    aes_ready;
 } cap_secure_mesh_peer_t;
 
 /* Direction of a recorded conversation entry. */

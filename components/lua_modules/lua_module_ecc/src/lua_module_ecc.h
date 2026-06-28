@@ -71,3 +71,23 @@ esp_err_t lua_module_ecc_sign(const uint8_t *msg, size_t msg_len,
 esp_err_t lua_module_ecc_verify(const uint8_t *msg, size_t msg_len,
                                 const char *sig_hex, const char *pubkey_hex,
                                 bool *out_valid);
+
+/**
+ * Compute the raw ECDH shared secret between this device's private key and a
+ * peer's public key (C API; no Lua surface).
+ *
+ *   peer_pubkey_hex : 130-char hex of the peer's uncompressed P-256 key.
+ *   out_secret      : receives the 32-byte X coordinate of d_local · Q_peer.
+ *   out_cap         : must be >= 32.
+ *
+ * The local private key is loaded from NVS, used and zeroed internally; it never
+ * leaves the device. The result is a shared secret, NOT a key: callers must run
+ * it through a KDF (e.g. HKDF) before use. Both peers derive the identical
+ * secret (d_A·Q_B == d_B·Q_A).
+ *
+ * Returns ESP_ERR_INVALID_STATE when the identity is not loaded,
+ * ESP_ERR_INVALID_ARG on malformed input, ESP_ERR_NO_MEM on allocation failure,
+ * ESP_FAIL on a crypto error, or ESP_OK on success.
+ */
+esp_err_t lua_module_ecc_ecdh(const char *peer_pubkey_hex,
+                              uint8_t *out_secret, size_t out_cap);
