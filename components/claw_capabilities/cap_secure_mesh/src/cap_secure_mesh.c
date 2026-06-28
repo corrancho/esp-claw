@@ -235,6 +235,72 @@ size_t cap_secure_mesh_recent_list(cap_secure_mesh_recent_t *out, size_t max)
     return n;
 }
 
+/* ── Anti-replay nonce cache (RAM only) ──────────────────────────────────
+ * Remembers nonces of authentic, in-window messages so a captured-and-resent
+ * envelope is rejected the second time. Entries expire by *local uptime*, not
+ * wall-clock, so dedup keeps working before NTP has synced and never depends on
+ * the sender's timestamp. Window length reuses CAP_SECURE_MESH_TS_WINDOW_S. */
+typedef struct {
+    char    nonce[CAP_SECURE_MESH_NONCE_HEX_LEN + 1];
+    int64_t recv_uptime_ms;   /* esp_timer_get_time()/1000 at acceptance */
+    bool    used;
+} mesh_nonce_entry_t;
+
+static struct {
+    mesh_nonce_entry_t items[CAP_SECURE_MESH_NONCE_CACHE_MAX];
+    SemaphoreHandle_t  lock;
+} s_nonce;
+
+/* Single O(N) pass over the small cache: evict expired entries, detect a
+ * duplicate, and otherwise record the nonce. Returns true when the nonce must
+ * be rejected — either a replay (already seen, in window) or the cache is full
+ * of live nonces (treated as a flood). N = CAP_SECURE_MESH_NONCE_CACHE_MAX. */
+static bool nonce_is_replay(const char *nonce)
+{
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    const int64_t window_ms = (int64_t)CAP_SECURE_MESH_TS_WINDOW_S * 1000;
+    int free_slot = -1;
+    bool replay = false;
+
+    if (!nonce) {
+        return true;
+    }
+    if (s_nonce.lock) {
+        xSemaphoreTake(s_nonce.lock, portMAX_DELAY);
+    }
+
+    for (int i = 0; i < CAP_SECURE_MESH_NONCE_CACHE_MAX; ++i) {
+        mesh_nonce_entry_t *e = &s_nonce.items[i];
+        if (e->used && (now_ms - e->recv_uptime_ms) > window_ms) {
+            e->used = false;   /* expired: self-cleaning, no background task */
+        }
+        if (e->used) {
+            if (strcmp(e->nonce, nonce) == 0) {
+                replay = true;
+                break;         /* duplicate within window */
+            }
+        } else if (free_slot < 0) {
+            free_slot = i;     /* remember first reusable slot */
+        }
+    }
+
+    if (!replay) {
+        if (free_slot >= 0) {
+            mesh_nonce_entry_t *e = &s_nonce.items[free_slot];
+            strlcpy(e->nonce, nonce, sizeof(e->nonce));
+            e->recv_uptime_ms = now_ms;
+            e->used = true;
+        } else {
+            replay = true;     /* cache full of live nonces: fail-safe reject */
+        }
+    }
+
+    if (s_nonce.lock) {
+        xSemaphoreGive(s_nonce.lock);
+    }
+    return replay;
+}
+
 /* Build the canonical signed string "v|from|to|ts|nonce|body" into a fresh heap
  * buffer. Returns NULL on OOM; *out_len gets the string length. */
 static char *build_canonical(int v, const char *from, const char *to,
@@ -401,6 +467,13 @@ static void handle_mailbox(const char *payload)
         ESP_LOGD(TAG, "mailbox: local clock unsynced, skipping ts check");
     }
 
+    /* Anti-replay: reject an authentic envelope whose nonce we have already
+     * accepted within the window. Works regardless of NTP (uptime-based). */
+    if (nonce_is_replay(jnonce->valuestring)) {
+        ESP_LOGW(TAG, "mailbox: replay/duplicate nonce from %.16s..., dropping", jfrom->valuestring);
+        goto done;
+    }
+
     ESP_LOGI(TAG, "msg from %.16s...: %s", jfrom->valuestring, jbody->valuestring);
     cap_secure_mesh_recent_add(jfrom->valuestring, CAP_SECURE_MESH_DIR_IN, ts, jbody->valuestring);
 
@@ -563,6 +636,9 @@ esp_err_t cap_secure_mesh_init(const cap_secure_mesh_config_t *config)
 
     if (!s_recent.lock) {
         s_recent.lock = xSemaphoreCreateMutex();
+    }
+    if (!s_nonce.lock) {
+        s_nonce.lock = xSemaphoreCreateMutex();
     }
 
     s_mesh.initialized = true;

@@ -69,8 +69,14 @@ bool cap_secure_mesh_verify_announce(const char *id_hex, const char *pk_hex);
 #define CAP_SECURE_MESH_MSG_VERSION   1
 #define CAP_SECURE_MESH_NONCE_BYTES   16
 #define CAP_SECURE_MESH_NONCE_HEX_LEN (CAP_SECURE_MESH_NONCE_BYTES * 2)
-/* Acceptable clock skew for ts (seconds). Anti-replay by nonce is 2B-hardening. */
-#define CAP_SECURE_MESH_TS_WINDOW_S   300
+/* Acceptable clock skew for ts (seconds): a message whose sender timestamp is
+ * more than this away from local NTP time is rejected. Same value bounds how
+ * long a nonce is remembered for anti-replay. */
+#define CAP_SECURE_MESH_TS_WINDOW_S   60
+/* Distinct in-window nonces tracked in RAM for anti-replay. A small mesh never
+ * approaches this in one window; a full cache is treated as a flood and the
+ * message is rejected (fail-safe). */
+#define CAP_SECURE_MESH_NONCE_CACHE_MAX 32
 /* Number of recent conversation entries kept in RAM. */
 #define CAP_SECURE_MESH_RECENT_MAX    16
 
