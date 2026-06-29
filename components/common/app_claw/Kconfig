@@ -121,6 +121,17 @@ menu "App Claw Config"
                 Enable the Lua capability and keep app_claw's direct dependency
                 on cap_lua.
 
+        config APP_CLAW_CAP_AUTOMATION
+            bool "Enable automation engine capability"
+            select APP_CLAW_CAP_LUA
+            default y
+            help
+                Enable the deterministic C automation rule engine (cap_automation).
+                Rules watch a sensor resource and drive a GPIO action with
+                hysteresis, persist to storage, and auto-resume at boot. Sensor
+                reads and GPIO writes are delegated to the existing Lua modules,
+                so this depends on cap_lua.
+
         config APP_CLAW_CAP_MCP_CLIENT
             bool "Enable MCP client capability"
             default y
