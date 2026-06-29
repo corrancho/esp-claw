@@ -30,6 +30,9 @@ dependencies:
   claw_ramfs:
     path: ../../../components/claw_modules/claw_ramfs
 
+  claw_resource_map:
+    path: ../../../components/claw_modules/claw_resource_map
+
   claw_utils:
     path: ../../../components/claw_modules/claw_utils
 

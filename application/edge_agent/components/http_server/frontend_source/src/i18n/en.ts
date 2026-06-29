@@ -25,6 +25,29 @@ export const en = {
   navLuaModules: 'Lua Modules',
   navFiles: 'Files',
   navWebIm: 'Web Chat',
+  navResources: 'Resource Map',
+
+  resourcesTitle: 'Resource Map',
+  resourcesSubtitle:
+    'Name the free pins of the board and assign each a type. Board-reserved pins cannot be selected.',
+  resourcesAdd: 'Add resource',
+  resourcesName: 'Name',
+  resourcesType: 'Type',
+  resourcesPin: 'Pin',
+  resourcesActions: 'Actions',
+  resourcesDelete: 'Delete',
+  resourcesEmpty: 'No resources yet. Add one to map a pin.',
+  resourcesNamePlaceholder: 'e.g. led, fan',
+  resourcesReservedTitle: 'Manually reserved pins',
+  resourcesReservedNote:
+    'Comma-separated GPIO numbers you want to block in addition to the board-reserved pins (e.g. boot/strapping, USB, UART, flash/PSRAM).',
+  resourcesFactoryReservedNote: 'Pins reserved by the active board:',
+  resourcesPinReserved: 'reserved',
+  resourcesDevMode: 'Dev Mode',
+  resourcesDevModeOn: 'Dev Mode: ON',
+  resourcesDevModeRequired: 'Enable Dev Mode to edit the resource map.',
+  resourcesDevModeConfirm:
+    'Editing pin assignments can disable peripherals or conflict with board hardware. Enable Dev Mode?',
 
   webimDesc: 'Interact with ESP-Claw in real time via WebSocket.',
   webimSend: 'Send',

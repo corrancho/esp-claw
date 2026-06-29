@@ -210,6 +210,46 @@ export async function saveConfigPatch(patch: Partial<AppConfig>) {
   );
 }
 
+/* --- Resource map (user pin map; separate fatfs store, not AppConfig) --- */
+export type ResourceEntry = {
+  name: string;
+  type: string;
+  pin: number;
+};
+export type ResourceTypeOption = {
+  key: string;
+  label: string;
+};
+export type FactoryReservedPin = {
+  pin: number;
+  owner: string;
+};
+export type ResourceMap = {
+  resources: ResourceEntry[];
+  reserved_pins: number[];
+  factory_reserved: FactoryReservedPin[];
+  types: ResourceTypeOption[];
+};
+
+export function fetchResourceMap(signal?: AbortSignal) {
+  return request<ResourceMap>('/api/resources', { signal }, 'Failed to load resource map');
+}
+
+export async function saveResourceMap(map: {
+  resources: ResourceEntry[];
+  reserved_pins: number[];
+}) {
+  return request<{ ok?: boolean; restart_required?: boolean }>(
+    '/api/resources',
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(map),
+    },
+    'Failed to save resource map',
+  );
+}
+
 export async function fetchCapabilities() {
   const data = await request<{ items: CapabilityItem[] }>(
     '/api/capabilities',
