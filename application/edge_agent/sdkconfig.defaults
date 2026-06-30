@@ -31,6 +31,10 @@ CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_MBEDTLS_HARDWARE_AES=n
 # Secure mesh Layer 3: HKDF for ECDH -> AES-256-GCM key derivation.
 CONFIG_MBEDTLS_HKDF_C=y
+# Integration/test branch (esp-claw-corrancho) ONLY: enable the live web console
+# for debugging. Default is n by design (arbitrary command exec over web). Do NOT
+# port this line to production builds — keep it disabled on untrusted networks.
+CONFIG_APP_CLAW_WEB_CONSOLE=y
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_MMAP_FILE_NAME_LENGTH=32
 CONFIG_EMOTE_DEF_BG_COLOR=0x171617
