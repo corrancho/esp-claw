@@ -22,6 +22,7 @@ set(http_server_srcs
     "http_server_files_api.c"
     "http_server_console_api.c"
     "http_server_mesh_api.c"
+    "http_server_resource_map_api.c"
     "http_server_wechat_api.c"
     "http_server_webim_api.c"
     "http_server_json.c"
@@ -34,6 +35,7 @@ set(http_server_requires
     cap_im_local
     claw_cap
     console
+    claw_resource_map
     esp_http_server
     heap
     mqtt

@@ -1,0 +1,14 @@
+idf_component_register(
+    SRCS
+        "src/cap_automation.c"
+        "src/cap_automation_store.c"
+        "src/cap_automation_cap.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        claw_cap
+        claw_core
+        claw_resource_map
+        cap_lua
+        json
+)

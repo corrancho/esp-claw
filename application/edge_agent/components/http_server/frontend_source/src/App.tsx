@@ -53,6 +53,9 @@ const EccPage = lazy(() =>
 const MeshPage = lazy(() =>
   import('./pages/MeshPage').then((mod) => ({ default: mod.MeshPage })),
 );
+const ResourceMapPage = lazy(() =>
+  import('./pages/ResourceMapPage').then((mod) => ({ default: mod.ResourceMapPage })),
+);
 
 type RouteId = TabId | 'start';
 type RestartRequestOptions = {
@@ -298,6 +301,11 @@ const App: Component = () => {
               </Show>
               <Show when={currentTab() === 'mesh'}>
                 <MeshPage />
+              </Show>
+              <Show when={currentTab() === 'resources'}>
+                <ResourceMapPage
+                  onRestartRequest={() => void handleRestartRequest({ reloadOnSuccess: true })}
+                />
               </Show>
             </Suspense>
           </Layout>

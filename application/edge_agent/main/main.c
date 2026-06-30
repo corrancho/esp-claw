@@ -7,6 +7,7 @@
 #include "app_fs.h"
 #include "claw_version.h"
 #include "claw_paths.h"
+#include "claw_resource_map.h"
 #include "edge_agent_version.h"
 #include <string.h>
 #include <stdlib.h>
@@ -342,6 +343,10 @@ void app_main(void)
      * without knowing whether data lives on flash or an SD card. */
     ESP_ERROR_CHECK(claw_paths_set(CLAW_PATH_DATA, app_fs_storage_base_path()));
     ESP_ERROR_CHECK(claw_paths_set(CLAW_PATH_SYSTEM, app_fs_system_base_path()));
+
+    /* Load the user resource map into memory. This only reads/validates the map;
+     * it does not initialize any hardware (that is the future automation engine). */
+    ESP_ERROR_CHECK(claw_resource_map_init());
 
     ESP_ERROR_CHECK(wifi_manager_init());
     ESP_ERROR_CHECK(http_server_init(&(http_server_config_t) {

@@ -49,6 +49,9 @@
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
 #include "cap_scheduler.h"
 #endif
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+#include "cap_automation.h"
+#endif
 #if CONFIG_APP_CLAW_CAP_SESSION_MGR
 #include "cap_session_mgr.h"
 #endif
@@ -590,6 +593,16 @@ static esp_err_t app_cap_register_scheduler(const app_claw_config_t *config,
 }
 #endif
 
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+static esp_err_t app_cap_register_automation(const app_claw_config_t *config,
+                                             const app_claw_storage_paths_t *paths)
+{
+    (void)config;
+    (void)paths;
+    return cap_automation_register_group();
+}
+#endif
+
 #if CONFIG_APP_CLAW_CAP_LUA
 static esp_err_t app_cap_prepare_lua(const app_claw_config_t *config,
                                      const app_claw_storage_paths_t *paths)
@@ -770,6 +783,9 @@ static const app_capability_group_entry_t s_capability_group_entries[] = {
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
     { "cap_scheduler", "Scheduler", "Register scheduler cap", true, NULL, app_cap_register_scheduler },
 #endif
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+    { "cap_automation", "Automation", "Register automation cap", true, NULL, app_cap_register_automation },
+#endif
 #if CONFIG_APP_CLAW_CAP_LUA
     { "cap_lua", "Lua", "Register Lua cap", true, app_cap_prepare_lua, app_cap_register_lua },
 #endif
@@ -826,6 +842,9 @@ static const app_capability_group_info_t s_capability_group_infos[] = {
 #endif
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
     { "cap_scheduler", "Scheduler", false },
+#endif
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+    { "cap_automation", "Automation", false },
 #endif
 #if CONFIG_APP_CLAW_CAP_LUA
     { "cap_lua", "Lua", true },

@@ -2,6 +2,7 @@ import {
   Activity,
   Blocks,
   Bot,
+  Cpu,
   DatabaseZap,
   Folder,
   KeyRound,
@@ -38,6 +39,7 @@ const IconWebIm: Component = () => <MessagesSquare class={iconClass} />;
 const IconConsole: Component = () => <Terminal class={iconClass} />;
 const IconEcc: Component = () => <KeyRound class={iconClass} />;
 const IconMesh: Component = () => <Share2 class={iconClass} />;
+const IconResources: Component = () => <Cpu class={iconClass} />;
 
 export type LeafNode = {
   kind: 'leaf';
@@ -56,7 +58,8 @@ export type LeafNode = {
     | 'navWebIm'
     | 'navConsole'
     | 'navEcc'
-    | 'navMesh';
+    | 'navMesh'
+    | 'navResources';
   icon: Component;
   /** Hide this entry unless the matching runtime flag is on. */
   gated?: 'webConsole';
@@ -93,6 +96,7 @@ export const NAV_TREE: NavNode[] = [
   { kind: 'leaf', id: 'skills', labelKey: 'navLuaModules', icon: IconSkills },
   { kind: 'leaf', id: 'files', labelKey: 'navFiles', icon: IconFiles },
   { kind: 'leaf', id: 'console', labelKey: 'navConsole', icon: IconConsole, gated: 'webConsole' },
+  { kind: 'leaf', id: 'resources', labelKey: 'navResources', icon: IconResources },
 ];
 
 export const LEAF_IDS = collectLeafIds(NAV_TREE);

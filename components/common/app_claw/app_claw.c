@@ -16,6 +16,7 @@
 #include <string.h>
 
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
+#include "cap_automation.h"
 #include "cap_scheduler.h"
 #endif
 #if CONFIG_APP_CLAW_CAP_SECURE_MESH
@@ -381,6 +382,8 @@ static esp_err_t build_storage_paths(app_claw_storage_paths_t *paths)
                         TAG, "router rules path too long");
     ESP_RETURN_ON_ERROR(claw_paths_join(CLAW_PATH_DATA, "scheduler/schedules.json", paths->scheduler_rules_path, sizeof(paths->scheduler_rules_path)),
                         TAG, "scheduler rules path too long");
+    ESP_RETURN_ON_ERROR(claw_paths_join(CLAW_PATH_DATA, "automation/rules.json", paths->automation_rules_path, sizeof(paths->automation_rules_path)),
+                        TAG, "automation rules path too long");
     ESP_RETURN_ON_ERROR(claw_paths_join(CLAW_PATH_DATA, "inbox", paths->im_attachment_root, sizeof(paths->im_attachment_root)),
                         TAG, "inbox path too long");
 
@@ -452,6 +455,18 @@ esp_err_t app_claw_start(const app_claw_config_t *config)
                             .max_peers = CONFIG_APP_CLAW_CAP_SECURE_MESH_MAX_PEERS,
                         }),
                         TAG, "Failed to init secure mesh");
+#endif
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+    ESP_RETURN_ON_ERROR(cap_automation_init(&(cap_automation_config_t) {
+                            .rules_path = paths.automation_rules_path,
+                            .tick_ms = 5000,
+                            .max_rules = CAP_AUTOMATION_MAX_RULES,
+                            .task_stack_size = 6144,
+                            .task_priority = 5,
+                            .task_core = tskNO_AFFINITY,
+                            .lua_timeout_ms = 4000,
+                        }),
+                        TAG, "Failed to init automation engine");
 #endif
 #if CONFIG_APP_CLAW_CAP_MEMORY
     ESP_RETURN_ON_ERROR(init_memory(config, &paths, max_tool_iterations), TAG, "Failed to init memory");
@@ -527,6 +542,9 @@ esp_err_t app_claw_start(const app_claw_config_t *config)
 #endif
 #if CONFIG_APP_CLAW_CAP_SECURE_MESH
     ESP_RETURN_ON_ERROR(cap_secure_mesh_start(), TAG, "Failed to start secure mesh");
+#endif
+#if CONFIG_APP_CLAW_CAP_AUTOMATION
+    ESP_RETURN_ON_ERROR(cap_automation_start(), TAG, "Failed to start automation engine");
 #endif
 
 #if CONFIG_APP_CLAW_CAP_SYSTEM
