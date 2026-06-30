@@ -107,6 +107,8 @@ export type StatusInfo = {
   storage_base_path: string;
   /** Present and true only when the web console is enabled in firmware. */
   web_console?: boolean;
+  node_id?: string;
+  public_key?: string;
 };
 
 export type ConsoleExecResult = {
@@ -124,6 +126,19 @@ export type CapabilityItem = {
 export type LuaModuleItem = {
   module_id: string;
   display_name: string;
+};
+
+export type MeshPeer = {
+  node_id: string;
+  /** Milliseconds since this peer was last seen (computed on the device). */
+  age_ms: number;
+  online: boolean;
+};
+
+export type MeshPeersResponse = {
+  peers: MeshPeer[];
+  total: number;
+  online: number;
 };
 
 export type FileEntry = {
@@ -225,6 +240,10 @@ export function setConsoleEnabled(enabled: boolean) {
     },
     'Failed to change console state',
   );
+}
+
+export function fetchMeshPeers(signal?: AbortSignal) {
+  return request<MeshPeersResponse>('/api/mesh/peers', { signal }, 'Failed to load mesh peers');
 }
 
 /** Fetch a subset of the configuration, filtered by group names. */

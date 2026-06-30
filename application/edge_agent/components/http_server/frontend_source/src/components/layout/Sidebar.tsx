@@ -4,11 +4,13 @@ import {
   Bot,
   DatabaseZap,
   Folder,
+  KeyRound,
   MessageSquareCode,
   MessagesSquare,
   Radio,
   Search,
   Settings,
+  Share2,
   SquareFunction,
   Terminal,
   WifiPen,
@@ -34,6 +36,8 @@ const IconSkills: Component = () => <SquareFunction class={iconClass} />;
 const IconFiles: Component = () => <Folder class={iconClass} />;
 const IconWebIm: Component = () => <MessagesSquare class={iconClass} />;
 const IconConsole: Component = () => <Terminal class={iconClass} />;
+const IconEcc: Component = () => <KeyRound class={iconClass} />;
+const IconMesh: Component = () => <Share2 class={iconClass} />;
 
 export type LeafNode = {
   kind: 'leaf';
@@ -50,7 +54,9 @@ export type LeafNode = {
     | 'navLuaModules'
     | 'navFiles'
     | 'navWebIm'
-    | 'navConsole';
+    | 'navConsole'
+    | 'navEcc'
+    | 'navMesh';
   icon: Component;
   /** Hide this entry unless the matching runtime flag is on. */
   gated?: 'webConsole';
@@ -76,7 +82,9 @@ export const NAV_TREE: NavNode[] = [
       { kind: 'leaf', id: 'llm', labelKey: 'navLlm', icon: IconLlm },
       { kind: 'leaf', id: 'im', labelKey: 'navIm', icon: IconIm },
       { kind: 'leaf', id: 'webreq', labelKey: 'navWebReq', icon: IconSearch },
+      { kind: 'leaf', id: 'ecc', labelKey: 'navEcc', icon: IconEcc },
       { kind: 'leaf', id: 'mqtt', labelKey: 'navMqtt', icon: IconMqtt },
+      { kind: 'leaf', id: 'mesh', labelKey: 'navMesh', icon: IconMesh },
     ],
   },
   { kind: 'leaf', id: 'memory', labelKey: 'navMemory', icon: IconMemory },

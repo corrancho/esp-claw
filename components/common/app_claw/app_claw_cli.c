@@ -36,6 +36,9 @@
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
 #include "cmd_cap_scheduler.h"
 #endif
+#if CONFIG_APP_CLAW_CAP_SECURE_MESH
+#include "cmd_cap_secure_mesh.h"
+#endif
 #if CONFIG_APP_CLAW_CAP_SKILL_MGR
 #include "cmd_cap_skill.h"
 #endif
@@ -718,6 +721,9 @@ static void register_cap_cli_commands(void)
 #endif
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
     register_cap_scheduler();
+#endif
+#if CONFIG_APP_CLAW_CAP_SECURE_MESH
+    register_cap_secure_mesh();
 #endif
 #if CONFIG_APP_CLAW_CAP_SKILL_MGR
     register_cap_skill();

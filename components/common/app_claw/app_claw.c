@@ -18,6 +18,9 @@
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
 #include "cap_scheduler.h"
 #endif
+#if CONFIG_APP_CLAW_CAP_SECURE_MESH
+#include "cap_secure_mesh.h"
+#endif
 #if CONFIG_APP_CLAW_CAP_SYSTEM
 #include "cap_system.h"
 #endif
@@ -439,6 +442,17 @@ esp_err_t app_claw_start(const app_claw_config_t *config)
                         }),
                         TAG, "Failed to init scheduler");
 #endif
+#if CONFIG_APP_CLAW_CAP_SECURE_MESH
+    ESP_RETURN_ON_ERROR(cap_secure_mesh_init(&(cap_secure_mesh_config_t) {
+                            .broker_uri = config->mqtt_uri,
+                            .username = config->mqtt_username,
+                            .password = config->mqtt_password,
+                            .client_id = config->mqtt_client_id,
+                            .announce_interval_ms = 60000,
+                            .max_peers = CONFIG_APP_CLAW_CAP_SECURE_MESH_MAX_PEERS,
+                        }),
+                        TAG, "Failed to init secure mesh");
+#endif
 #if CONFIG_APP_CLAW_CAP_MEMORY
     ESP_RETURN_ON_ERROR(init_memory(config, &paths, max_tool_iterations), TAG, "Failed to init memory");
 #endif
@@ -510,6 +524,9 @@ esp_err_t app_claw_start(const app_claw_config_t *config)
 #endif
 #if CONFIG_APP_CLAW_CAP_SCHEDULER
     ESP_RETURN_ON_ERROR(cap_scheduler_start(), TAG, "Failed to start scheduler");
+#endif
+#if CONFIG_APP_CLAW_CAP_SECURE_MESH
+    ESP_RETURN_ON_ERROR(cap_secure_mesh_start(), TAG, "Failed to start secure mesh");
 #endif
 
 #if CONFIG_APP_CLAW_CAP_SYSTEM

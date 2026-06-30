@@ -68,6 +68,9 @@
 #if CONFIG_APP_CLAW_LUA_MODULE_DISPLAY
 #include "lua_module_display.h"
 #endif
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+#include "lua_module_ecc.h"
+#endif
 #if CONFIG_APP_CLAW_LUA_MODULE_ENVIRONMENTAL_SENSOR
 #include "lua_module_environmental_sensor.h"
 #endif
@@ -460,6 +463,14 @@ static esp_err_t app_lua_register_display(const char *fatfs_base_path)
 }
 #endif
 
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+static esp_err_t app_lua_register_ecc(const char *fatfs_base_path)
+{
+    (void)fatfs_base_path;
+    return lua_module_ecc_register();
+}
+#endif
+
 #if CONFIG_APP_CLAW_LUA_MODULE_ENVIRONMENTAL_SENSOR
 static esp_err_t app_lua_register_environmental_sensor(const char *fatfs_base_path)
 {
@@ -683,6 +694,9 @@ static const app_lua_module_entry_t s_lua_module_entries[] = {
 #if CONFIG_APP_CLAW_LUA_MODULE_DISPLAY
     { "display", "Display", app_lua_register_display },
 #endif
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+    { "ecc", "ECC Identity", app_lua_register_ecc },
+#endif
 #if CONFIG_APP_CLAW_LUA_MODULE_ENVIRONMENTAL_SENSOR
     { "environmental_sensor", "Environmental Sensor", app_lua_register_environmental_sensor },
 #endif
@@ -795,6 +809,9 @@ static const app_lua_module_info_t s_lua_module_infos[] = {
 #endif
 #if CONFIG_APP_CLAW_LUA_MODULE_DISPLAY
     { "display", "Display" },
+#endif
+#if CONFIG_APP_CLAW_LUA_MODULE_ECC
+    { "ecc", "ECC Identity" },
 #endif
 #if CONFIG_APP_CLAW_LUA_MODULE_ENVIRONMENTAL_SENSOR
     { "environmental_sensor", "Environmental Sensor" },

@@ -27,6 +27,8 @@ export const en = {
   navLuaModules: 'Lua Modules',
   navFiles: 'Files',
   navWebIm: 'Web Chat',
+  navEcc: 'ECC Identity',
+  navMesh: 'Mesh',
 
   webimDesc: 'Interact with ESP-Claw in real time via WebSocket.',
   webimSend: 'Send',
@@ -371,6 +373,27 @@ export const en = {
   consoleEnabledLabel: 'Console ON',
   consoleDisabledNotice: 'Console disabled — enable it to run commands. It resets to off on every reboot.',
   consoleDisabledPlaceholder: 'Enable the console to type commands',
+  eccPageSubtitle: 'View the P-256 cryptographic identity generated and persisted in NVS for this device.',
+  sectionEccIdentity: 'Device Identity',
+  eccNodeId: 'Node ID (64-char hex)',
+  eccPublicKey: 'Public Key (uncompressed P-256, 130-char hex)',
+  eccShortId: 'Short ID (first 16 chars — for MQTT topics etc.)',
+  eccCopy: 'Copy',
+  eccCopyFailed: 'Copy to clipboard failed',
+  eccDescription:
+    'The node_id is the SHA-256 of the device\u2019s P-256 public key, represented as a 64-char hex string. The key pair is generated once on first boot and persisted to NVS — the operation is idempotent. The private key never leaves the device.',
+  meshPageSubtitle: 'Nodes discovered on the secure mesh, with live online/offline status.',
+  meshSelfSection: 'This node',
+  meshPeersSection: 'Discovered nodes',
+  meshCount: '{total} nodes ({online} online)',
+  meshOnline: 'online',
+  meshOffline: 'offline',
+  meshLastSeen: 'seen {age} ago',
+  meshNoPeers: 'No nodes discovered yet.',
+  meshAgoSeconds: '{n}s',
+  meshAgoMinutes: '{n} min',
+  meshAgoHours: '{n} h',
+  meshAgoDays: '{n} d',
 };
 
 export type Dict = typeof en;

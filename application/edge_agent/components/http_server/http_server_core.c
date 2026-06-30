@@ -97,6 +97,7 @@ esp_err_t http_server_start(void)
 #if CONFIG_APP_CLAW_WEB_CONSOLE
     ESP_RETURN_ON_ERROR(http_server_register_console_routes(s_ctx.server), TAG, "Failed to register console routes");
 #endif
+    ESP_RETURN_ON_ERROR(http_server_register_mesh_routes(s_ctx.server), TAG, "Failed to register mesh routes");
 #if CONFIG_APP_CLAW_LUA_MODULE_HTTP_SERVER
     ESP_RETURN_ON_ERROR(http_server_register_lua_app_routes(s_ctx.server), TAG, "Failed to register Lua app routes");
 #endif

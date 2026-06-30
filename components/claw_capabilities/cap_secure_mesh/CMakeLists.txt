@@ -1,0 +1,18 @@
+idf_component_register(
+    SRCS
+        "src/cap_secure_mesh.c"
+        "src/cap_secure_mesh_store.c"
+        "src/cmd_cap_secure_mesh.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        esp_common
+    PRIV_REQUIRES
+        mqtt
+        json
+        mbedtls
+        esp_timer
+        esp_event
+        console
+        lua_module_ecc
+)
