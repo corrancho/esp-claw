@@ -46,6 +46,82 @@ const char *cap_automation_op_to_string(cap_automation_op_t op)
     }
 }
 
+bool cap_automation_trigger_from_string(const char *s, cap_automation_trigger_type_t *out)
+{
+    if (!s || !out) {
+        return false;
+    }
+    if (strcmp(s, "sensor") == 0) {
+        *out = CAP_AUTOMATION_TRIGGER_SENSOR;
+    } else if (strcmp(s, "pin") == 0) {
+        *out = CAP_AUTOMATION_TRIGGER_PIN;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+const char *cap_automation_trigger_to_string(cap_automation_trigger_type_t t)
+{
+    switch (t) {
+    case CAP_AUTOMATION_TRIGGER_SENSOR: return "sensor";
+    case CAP_AUTOMATION_TRIGGER_PIN:    return "pin";
+    default:                            return "sensor";
+    }
+}
+
+/* Parse the sensor-trigger fields (sensor, metric, op, threshold, hysteresis). */
+static esp_err_t parse_sensor_fields(const cJSON *obj, cap_automation_rule_t *rule,
+                                     char *err_msg, size_t err_size)
+{
+    const cJSON *sensor = cJSON_GetObjectItemCaseSensitive(obj, "sensor");
+    const cJSON *metric = cJSON_GetObjectItemCaseSensitive(obj, "metric");
+    const cJSON *op = cJSON_GetObjectItemCaseSensitive(obj, "op");
+    const cJSON *threshold = cJSON_GetObjectItemCaseSensitive(obj, "threshold");
+    const cJSON *hysteresis = cJSON_GetObjectItemCaseSensitive(obj, "hysteresis");
+
+    if (!cJSON_IsString(sensor) || !sensor->valuestring[0]) {
+        if (err_msg) { snprintf(err_msg, err_size, "sensor rule needs a string sensor"); }
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!cJSON_IsString(op) ||
+            !cap_automation_op_from_string(op->valuestring, &rule->op)) {
+        if (err_msg) { snprintf(err_msg, err_size, "rule op must be one of >, <, >=, <="); }
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!cJSON_IsNumber(threshold)) {
+        if (err_msg) { snprintf(err_msg, err_size, "rule threshold must be a number"); }
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    strlcpy(rule->sensor, sensor->valuestring, sizeof(rule->sensor));
+    if (cJSON_IsString(metric) && metric->valuestring[0]) {
+        strlcpy(rule->metric, metric->valuestring, sizeof(rule->metric));
+    } else {
+        strlcpy(rule->metric, "temperature", sizeof(rule->metric));
+    }
+    rule->threshold = (float)threshold->valuedouble;
+    rule->hysteresis = cJSON_IsNumber(hysteresis) ? (float)hysteresis->valuedouble : 0.0f;
+    return ESP_OK;
+}
+
+/* Parse the pin-trigger fields (input resource + active line level). */
+static esp_err_t parse_pin_fields(const cJSON *obj, cap_automation_rule_t *rule,
+                                  char *err_msg, size_t err_size)
+{
+    const cJSON *input = cJSON_GetObjectItemCaseSensitive(obj, "input");
+    const cJSON *level = cJSON_GetObjectItemCaseSensitive(obj, "level");
+
+    if (!cJSON_IsString(input) || !input->valuestring[0]) {
+        if (err_msg) { snprintf(err_msg, err_size, "pin rule needs a string input"); }
+        return ESP_ERR_INVALID_ARG;
+    }
+    strlcpy(rule->input, input->valuestring, sizeof(rule->input));
+    /* "level" is the line state that counts as active; default HIGH (true). */
+    rule->input_active_level = cJSON_IsBool(level) ? cJSON_IsTrue(level) : true;
+    return ESP_OK;
+}
+
 esp_err_t cap_automation_parse_rule_json(const cJSON *obj,
                                          cap_automation_rule_t *rule,
                                          char *err_msg, size_t err_size)
@@ -62,11 +138,7 @@ esp_err_t cap_automation_parse_rule_json(const cJSON *obj,
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(obj, "id");
     const cJSON *name = cJSON_GetObjectItemCaseSensitive(obj, "name");
     const cJSON *enabled = cJSON_GetObjectItemCaseSensitive(obj, "enabled");
-    const cJSON *sensor = cJSON_GetObjectItemCaseSensitive(obj, "sensor");
-    const cJSON *metric = cJSON_GetObjectItemCaseSensitive(obj, "metric");
-    const cJSON *op = cJSON_GetObjectItemCaseSensitive(obj, "op");
-    const cJSON *threshold = cJSON_GetObjectItemCaseSensitive(obj, "threshold");
-    const cJSON *hysteresis = cJSON_GetObjectItemCaseSensitive(obj, "hysteresis");
+    const cJSON *trigger = cJSON_GetObjectItemCaseSensitive(obj, "trigger");
     const cJSON *action = cJSON_GetObjectItemCaseSensitive(obj, "action");
     const cJSON *on = cJSON_GetObjectItemCaseSensitive(obj, "on");
 
@@ -76,11 +148,16 @@ esp_err_t cap_automation_parse_rule_json(const cJSON *obj,
         }
         return ESP_ERR_INVALID_ARG;
     }
-    if (!cJSON_IsString(sensor) || !sensor->valuestring[0]) {
-        if (err_msg) {
-            snprintf(err_msg, err_size, "rule needs a string sensor");
+    /* Absent "trigger" => sensor, so Phase B rules load unchanged. */
+    if (cJSON_IsString(trigger) && trigger->valuestring[0]) {
+        if (!cap_automation_trigger_from_string(trigger->valuestring, &rule->trigger)) {
+            if (err_msg) {
+                snprintf(err_msg, err_size, "trigger must be 'sensor' or 'pin'");
+            }
+            return ESP_ERR_INVALID_ARG;
         }
-        return ESP_ERR_INVALID_ARG;
+    } else {
+        rule->trigger = CAP_AUTOMATION_TRIGGER_SENSOR;
     }
     if (!cJSON_IsString(action) || !action->valuestring[0]) {
         if (err_msg) {
@@ -88,33 +165,26 @@ esp_err_t cap_automation_parse_rule_json(const cJSON *obj,
         }
         return ESP_ERR_INVALID_ARG;
     }
-    if (!cJSON_IsString(op) ||
-            !cap_automation_op_from_string(op->valuestring, &rule->op)) {
-        if (err_msg) {
-            snprintf(err_msg, err_size, "rule op must be one of >, <, >=, <=");
-        }
-        return ESP_ERR_INVALID_ARG;
+
+    esp_err_t terr = ESP_OK;
+    switch (rule->trigger) {
+    case CAP_AUTOMATION_TRIGGER_PIN:
+        terr = parse_pin_fields(obj, rule, err_msg, err_size);
+        break;
+    case CAP_AUTOMATION_TRIGGER_SENSOR:
+    default:
+        terr = parse_sensor_fields(obj, rule, err_msg, err_size);
+        break;
     }
-    if (!cJSON_IsNumber(threshold)) {
-        if (err_msg) {
-            snprintf(err_msg, err_size, "rule threshold must be a number");
-        }
-        return ESP_ERR_INVALID_ARG;
+    if (terr != ESP_OK) {
+        return terr;
     }
 
     strlcpy(rule->id, id->valuestring, sizeof(rule->id));
     if (cJSON_IsString(name)) {
         strlcpy(rule->name, name->valuestring, sizeof(rule->name));
     }
-    strlcpy(rule->sensor, sensor->valuestring, sizeof(rule->sensor));
     strlcpy(rule->action, action->valuestring, sizeof(rule->action));
-    if (cJSON_IsString(metric) && metric->valuestring[0]) {
-        strlcpy(rule->metric, metric->valuestring, sizeof(rule->metric));
-    } else {
-        strlcpy(rule->metric, "temperature", sizeof(rule->metric));
-    }
-    rule->threshold = (float)threshold->valuedouble;
-    rule->hysteresis = cJSON_IsNumber(hysteresis) ? (float)hysteresis->valuedouble : 0.0f;
     rule->enabled = cJSON_IsBool(enabled) ? cJSON_IsTrue(enabled) : true;
     rule->on_level = cJSON_IsBool(on) ? cJSON_IsTrue(on) : true;
 
@@ -194,11 +264,23 @@ void cap_automation_rule_to_json(const cap_automation_rule_t *rule, cJSON *obj)
     cJSON_AddStringToObject(obj, "id", rule->id);
     cJSON_AddStringToObject(obj, "name", rule->name);
     cJSON_AddBoolToObject(obj, "enabled", rule->enabled);
-    cJSON_AddStringToObject(obj, "sensor", rule->sensor);
-    cJSON_AddStringToObject(obj, "metric", rule->metric);
-    cJSON_AddStringToObject(obj, "op", cap_automation_op_to_string(rule->op));
-    cJSON_AddNumberToObject(obj, "threshold", rule->threshold);
-    cJSON_AddNumberToObject(obj, "hysteresis", rule->hysteresis);
+    cJSON_AddStringToObject(obj, "trigger", cap_automation_trigger_to_string(rule->trigger));
+
+    switch (rule->trigger) {
+    case CAP_AUTOMATION_TRIGGER_PIN:
+        cJSON_AddStringToObject(obj, "input", rule->input);
+        cJSON_AddBoolToObject(obj, "level", rule->input_active_level);
+        break;
+    case CAP_AUTOMATION_TRIGGER_SENSOR:
+    default:
+        cJSON_AddStringToObject(obj, "sensor", rule->sensor);
+        cJSON_AddStringToObject(obj, "metric", rule->metric);
+        cJSON_AddStringToObject(obj, "op", cap_automation_op_to_string(rule->op));
+        cJSON_AddNumberToObject(obj, "threshold", rule->threshold);
+        cJSON_AddNumberToObject(obj, "hysteresis", rule->hysteresis);
+        break;
+    }
+
     cJSON_AddStringToObject(obj, "action", rule->action);
     cJSON_AddBoolToObject(obj, "on", rule->on_level);
 }

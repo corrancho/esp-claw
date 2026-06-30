@@ -189,8 +189,10 @@ static const claw_cap_descriptor_t s_descriptors[] = {
         .name = "automation_add",
         .family = "automation",
         .description = "Add or replace one automation rule from a rule_json string. "
-                       "rule_json fields: id, name, enabled, sensor, metric, op (>,<,>=,<=), "
-                       "threshold, hysteresis, action, on.",
+                       "Common fields: id, name, enabled, trigger (sensor|pin; default sensor), "
+                       "action, on. Sensor trigger: sensor, metric, op (>,<,>=,<=), threshold, "
+                       "hysteresis. Pin trigger: input (gpio_in/button resource), level "
+                       "(true=HIGH counts as active).",
         .kind = CLAW_CAP_KIND_HYBRID,
         .cap_flags = CLAW_CAP_FLAG_CALLABLE_BY_LLM,
         .input_schema_json = RULE_JSON_SCHEMA,

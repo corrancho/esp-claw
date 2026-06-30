@@ -24,6 +24,7 @@
 #define CAP_AUTOMATION_ARGS_LEN     192
 
 #define READ_SENSOR_SCRIPT "scripts/automation/read_sensor.lua"
+#define READ_PIN_SCRIPT    "scripts/automation/read_pin.lua"
 #define SET_GPIO_SCRIPT    "scripts/automation/set_gpio.lua"
 
 cap_automation_runtime_t s_cap_automation = {0};
@@ -65,6 +66,13 @@ static bool is_output_type(claw_resource_type_t type)
     return type == CLAW_RES_TYPE_GPIO_OUT ||
            type == CLAW_RES_TYPE_RELAY ||
            type == CLAW_RES_TYPE_LED;
+}
+
+/* Digital-input resource types a pin trigger may poll. */
+static bool is_input_type(claw_resource_type_t type)
+{
+    return type == CLAW_RES_TYPE_GPIO_IN ||
+           type == CLAW_RES_TYPE_BUTTON;
 }
 
 /* ------------------------------------------------------------------ */
@@ -171,6 +179,44 @@ static esp_err_t read_sensor_value(const cap_automation_rule_t *rule, float *out
     return ret;
 }
 
+/* Poll one digital-input resource via the Lua helper. Fills *out_level with the
+ * line state (true = HIGH). Same per-call helper model as the sensor read. */
+static esp_err_t read_pin_value(const cap_automation_rule_t *rule, bool *out_level)
+{
+    claw_resource_t res;
+    esp_err_t err = claw_resource_map_get_by_name(rule->input, &res);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "rule %s: input '%s' not in resource map", rule->id, rule->input);
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (!is_input_type(res.type)) {
+        ESP_LOGW(TAG, "rule %s: input '%s' is not an input type", rule->id, rule->input);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    char args[CAP_AUTOMATION_ARGS_LEN];
+    snprintf(args, sizeof(args), "{\"pin\":%d}", res.pin);
+
+    cJSON *result = run_helper(s_cap_automation.read_pin_script, args);
+    if (!result) {
+        return ESP_FAIL;
+    }
+
+    esp_err_t ret = ESP_FAIL;
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(result, "ok");
+    const cJSON *level = cJSON_GetObjectItemCaseSensitive(result, "level");
+    if (cJSON_IsTrue(ok) && cJSON_IsNumber(level)) {
+        *out_level = (level->valuedouble != 0.0);
+        ret = ESP_OK;
+    } else {
+        const cJSON *e = cJSON_GetObjectItemCaseSensitive(result, "err");
+        ESP_LOGW(TAG, "rule %s: pin read failed: %s", rule->id,
+                 cJSON_IsString(e) ? e->valuestring : "unknown");
+    }
+    cJSON_Delete(result);
+    return ret;
+}
+
 /* Drive one GPIO action resource to the given level via the Lua helper. */
 static esp_err_t write_action_level(const cap_automation_rule_t *rule, bool level)
 {
@@ -239,6 +285,37 @@ static void commit_result(const char *id, bool value_valid, float value,
     cap_automation_unlock();
 }
 
+/* Read the rule's trigger source and decide whether it is "active" this tick.
+ * Sensor: threshold with hysteresis. Pin: digital level vs the configured
+ * active level (no deadband). *out_value is a representative number for the
+ * snapshot/log (the sensor reading, or 0/1 for a pin). */
+static esp_err_t rule_compute_active(const cap_automation_rule_t *rule,
+                                     cap_automation_rule_state_t cur_state,
+                                     bool *out_active, float *out_value)
+{
+    if (rule->trigger == CAP_AUTOMATION_TRIGGER_PIN) {
+        bool level = false;
+        esp_err_t err = read_pin_value(rule, &level);
+        if (err != ESP_OK) {
+            return err;
+        }
+        *out_value = level ? 1.0f : 0.0f;
+        *out_active = (level == rule->input_active_level);
+        return ESP_OK;
+    }
+
+    /* Default: sensor trigger. */
+    float value = 0.0f;
+    esp_err_t err = read_sensor_value(rule, &value);
+    if (err != ESP_OK) {
+        return err;
+    }
+    *out_value = value;
+    *out_active = desired_active(rule->op, value, rule->threshold, rule->hysteresis,
+                                 cur_state == CAP_AUTOMATION_STATE_ACTIVE);
+    return ESP_OK;
+}
+
 /* Evaluate one snapshotted rule outside the lock, then commit the result. */
 static void evaluate_rule(const cap_automation_rule_t *rule,
                           cap_automation_rule_state_t cur_state,
@@ -246,16 +323,15 @@ static void evaluate_rule(const cap_automation_rule_t *rule,
 {
     int64_t now_ms = cap_automation_now_ms();
     float value = 0.0f;
+    bool active = false;
 
-    esp_err_t err = read_sensor_value(rule, &value);
+    esp_err_t err = rule_compute_active(rule, cur_state, &active, &value);
     if (err != ESP_OK) {
         /* Failed read: do NOT actuate blindly. Record and retry next tick. */
         commit_result(rule->id, false, 0.0f, false, cur_state, false, err, now_ms);
         return;
     }
 
-    bool active = desired_active(rule->op, value, rule->threshold, rule->hysteresis,
-                                 cur_state == CAP_AUTOMATION_STATE_ACTIVE);
     cap_automation_rule_state_t new_state =
         active ? CAP_AUTOMATION_STATE_ACTIVE : CAP_AUTOMATION_STATE_IDLE;
 
@@ -276,12 +352,21 @@ static void evaluate_rule(const cap_automation_rule_t *rule,
         return;
     }
 
-    ESP_LOGI(TAG, "rule %s: %s -> %s (value=%.2f %s %.2f) action=%s level=%d",
-             rule->id,
-             cur_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
-             new_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
-             value, cap_automation_op_to_string(rule->op), rule->threshold,
-             rule->action, level ? 1 : 0);
+    if (rule->trigger == CAP_AUTOMATION_TRIGGER_PIN) {
+        ESP_LOGI(TAG, "rule %s: %s -> %s (pin %s level=%d want=%d) action=%s level=%d",
+                 rule->id,
+                 cur_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
+                 new_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
+                 rule->input, value != 0.0f ? 1 : 0, rule->input_active_level ? 1 : 0,
+                 rule->action, level ? 1 : 0);
+    } else {
+        ESP_LOGI(TAG, "rule %s: %s -> %s (value=%.2f %s %.2f) action=%s level=%d",
+                 rule->id,
+                 cur_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
+                 new_state == CAP_AUTOMATION_STATE_ACTIVE ? "active" : "idle",
+                 value, cap_automation_op_to_string(rule->op), rule->threshold,
+                 rule->action, level ? 1 : 0);
+    }
 
     commit_result(rule->id, true, value, true, new_state, true, ESP_OK, now_ms);
 }
@@ -402,31 +487,51 @@ esp_err_t cap_automation_validate(const cap_automation_rule_t *rule,
     if (!rule->id[0]) {
         FAIL("rule id is empty");
     }
-    if (!rule->sensor[0]) {
-        FAIL("rule sensor is empty");
+    if (rule->trigger != CAP_AUTOMATION_TRIGGER_SENSOR &&
+            rule->trigger != CAP_AUTOMATION_TRIGGER_PIN) {
+        FAIL("trigger must be 'sensor' or 'pin'");
     }
     if (!rule->action[0]) {
         FAIL("rule action is empty");
     }
-    if (strcmp(rule->metric, "temperature") != 0 &&
-            strcmp(rule->metric, "humidity") != 0) {
-        FAIL("metric must be 'temperature' or 'humidity'");
-    }
-    if (!isfinite(rule->threshold)) {
-        FAIL("threshold must be a finite number");
-    }
-    if (!isfinite(rule->hysteresis) || rule->hysteresis < 0.0f) {
-        FAIL("hysteresis must be a finite number >= 0");
-    }
 
     claw_resource_t res;
-    if (claw_resource_map_get_by_name(rule->sensor, &res) != ESP_OK) {
-        FAIL("sensor resource not found in resource map");
+
+    /* Trigger-specific checks. */
+    if (rule->trigger == CAP_AUTOMATION_TRIGGER_PIN) {
+        if (!rule->input[0]) {
+            FAIL("pin rule input is empty");
+        }
+        if (claw_resource_map_get_by_name(rule->input, &res) != ESP_OK) {
+            FAIL("input resource not found in resource map");
+        }
+        if (!is_input_type(res.type)) {
+            FAIL("input resource type is not an input (gpio_in/button)");
+        }
+    } else {
+        if (!rule->sensor[0]) {
+            FAIL("rule sensor is empty");
+        }
+        if (strcmp(rule->metric, "temperature") != 0 &&
+                strcmp(rule->metric, "humidity") != 0) {
+            FAIL("metric must be 'temperature' or 'humidity'");
+        }
+        if (!isfinite(rule->threshold)) {
+            FAIL("threshold must be a finite number");
+        }
+        if (!isfinite(rule->hysteresis) || rule->hysteresis < 0.0f) {
+            FAIL("hysteresis must be a finite number >= 0");
+        }
+        if (claw_resource_map_get_by_name(rule->sensor, &res) != ESP_OK) {
+            FAIL("sensor resource not found in resource map");
+        }
+        const char *dht_key = NULL;
+        if (!sensor_type_to_dht_key(res.type, &dht_key)) {
+            FAIL("sensor resource type is not a supported sensor (DHT family)");
+        }
     }
-    const char *dht_key = NULL;
-    if (!sensor_type_to_dht_key(res.type, &dht_key)) {
-        FAIL("sensor resource type is not a supported sensor (DHT family)");
-    }
+
+    /* Action is common to every trigger type. */
     if (claw_resource_map_get_by_name(rule->action, &res) != ESP_OK) {
         FAIL("action resource not found in resource map");
     }
@@ -483,6 +588,10 @@ esp_err_t cap_automation_init(const cap_automation_config_t *config)
                                         s_cap_automation.read_sensor_script,
                                         sizeof(s_cap_automation.read_sensor_script)),
                         TAG, "Failed to resolve read_sensor script path");
+    ESP_RETURN_ON_ERROR(claw_paths_join(CLAW_PATH_SYSTEM, READ_PIN_SCRIPT,
+                                        s_cap_automation.read_pin_script,
+                                        sizeof(s_cap_automation.read_pin_script)),
+                        TAG, "Failed to resolve read_pin script path");
     ESP_RETURN_ON_ERROR(claw_paths_join(CLAW_PATH_SYSTEM, SET_GPIO_SCRIPT,
                                         s_cap_automation.set_gpio_script,
                                         sizeof(s_cap_automation.set_gpio_script)),

@@ -39,24 +39,37 @@ typedef enum {
     CAP_AUTOMATION_OP_LTE,      /* value <= threshold */
 } cap_automation_op_t;
 
+/* What makes a rule fire. Polled every tick (sensor + pin share the same loop
+ * and the same latched state machine); MQTT triggers are out of scope here. */
+typedef enum {
+    CAP_AUTOMATION_TRIGGER_SENSOR = 0,  /* default; keeps Phase B JSON loading */
+    CAP_AUTOMATION_TRIGGER_PIN,         /* digital input pin polled each tick */
+} cap_automation_trigger_type_t;
+
 /* Latched output state of a rule (the hysteresis state machine). */
 typedef enum {
     CAP_AUTOMATION_STATE_IDLE = 0,   /* condition not met: action at !on_level */
     CAP_AUTOMATION_STATE_ACTIVE,     /* condition met: action at on_level */
 } cap_automation_rule_state_t;
 
-/* One automation rule: a single condition plus a single GPIO action. */
+/* One automation rule: a single trigger plus a single GPIO action. */
 typedef struct {
     char id[CAP_AUTOMATION_ID_LEN];           /* unique, stable identifier */
     char name[CAP_AUTOMATION_NAME_LEN];        /* human label */
     bool enabled;
 
-    /* Condition */
+    cap_automation_trigger_type_t trigger;     /* which condition block below applies */
+
+    /* Trigger: sensor (used when trigger == SENSOR) */
     char sensor[CAP_AUTOMATION_RESOURCE_LEN];  /* resource-map name (a sensor type) */
     char metric[CAP_AUTOMATION_METRIC_LEN];    /* "temperature" | "humidity" */
     cap_automation_op_t op;
     float threshold;                           /* turn-on threshold */
     float hysteresis;                          /* >= 0; deadband margin */
+
+    /* Trigger: pin (used when trigger == PIN) */
+    char input[CAP_AUTOMATION_RESOURCE_LEN];   /* resource-map name (gpio_in/button) */
+    bool input_active_level;                   /* line level that counts as "active" */
 
     /* Action */
     char action[CAP_AUTOMATION_RESOURCE_LEN];  /* resource-map name (an output type) */

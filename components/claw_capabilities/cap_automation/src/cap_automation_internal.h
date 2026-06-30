@@ -24,7 +24,7 @@ extern "C" {
 #define CAP_AUTOMATION_DEFAULT_PRIORITY    5
 #define CAP_AUTOMATION_DEFAULT_LUA_TIMEOUT 4000
 #define CAP_AUTOMATION_PATH_BUF_LEN        224
-#define CAP_AUTOMATION_RULES_VERSION       1
+#define CAP_AUTOMATION_RULES_VERSION       2
 
 /* In-memory slot: the persisted rule plus its volatile runtime state. */
 typedef struct {
@@ -47,6 +47,7 @@ typedef struct {
     cap_automation_config_t config;
     char rules_path[CAP_AUTOMATION_PATH_BUF_LEN];
     char read_sensor_script[CAP_AUTOMATION_PATH_BUF_LEN];
+    char read_pin_script[CAP_AUTOMATION_PATH_BUF_LEN];
     char set_gpio_script[CAP_AUTOMATION_PATH_BUF_LEN];
     cap_automation_entry_t *entries;
     size_t max_rules;
@@ -60,6 +61,10 @@ int64_t cap_automation_now_ms(void);
 /* --- operator helpers (shared by store + engine) --- */
 bool cap_automation_op_from_string(const char *s, cap_automation_op_t *out);
 const char *cap_automation_op_to_string(cap_automation_op_t op);
+
+/* --- trigger-type helpers (shared by store + engine) --- */
+bool cap_automation_trigger_from_string(const char *s, cap_automation_trigger_type_t *out);
+const char *cap_automation_trigger_to_string(cap_automation_trigger_type_t t);
 
 /* --- store (cap_automation_store.c) --- */
 
