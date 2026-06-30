@@ -105,6 +105,14 @@ export type StatusInfo = {
   ap_ip: string;
   wifi_mode: string;
   storage_base_path: string;
+  /** Present and true only when the web console is enabled in firmware. */
+  web_console?: boolean;
+};
+
+export type ConsoleExecResult = {
+  output: string;
+  ret: number;
+  truncated?: boolean;
 };
 
 export type CapabilityItem = {
@@ -184,6 +192,39 @@ async function request<T>(
 
 export function fetchStatus(signal?: AbortSignal) {
   return request<StatusInfo>('/api/status', { signal }, 'Failed to load status');
+}
+
+export function execConsole(cmd: string, signal?: AbortSignal) {
+  return request<ConsoleExecResult>(
+    '/api/console/exec',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd }),
+      signal,
+    },
+    'Failed to run command',
+  );
+}
+
+export function fetchConsoleState(signal?: AbortSignal) {
+  return request<{ enabled: boolean }>(
+    '/api/console/state',
+    { signal },
+    'Failed to read console state',
+  );
+}
+
+export function setConsoleEnabled(enabled: boolean) {
+  return request<{ enabled: boolean }>(
+    '/api/console/enable',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    },
+    'Failed to change console state',
+  );
 }
 
 /** Fetch a subset of the configuration, filtered by group names. */
@@ -462,6 +503,14 @@ export function webimWebSocketUrl(): string {
   }
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws/webim`;
+}
+
+export function consoleWebSocketUrl(): string {
+  if (typeof window === 'undefined') {
+    return 'ws://127.0.0.1/ws/console/logs';
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/ws/console/logs`;
 }
 
 export async function sendWebimMessage(chatId: string, text: string, files: string[] = []) {

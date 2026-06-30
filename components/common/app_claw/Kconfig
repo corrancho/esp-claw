@@ -7,6 +7,18 @@ menu "App Claw Config"
             Enable the console REPL managed by app_claw. When disabled, app_claw
             does not build or start the serial CLI.
 
+    config APP_CLAW_WEB_CONSOLE
+        bool "Enable web console (debug)"
+        default n
+        help
+            Expose POST /api/console/exec and the web "Console" page, which run
+            arbitrary registered esp_console commands from the device web UI and
+            return their output.
+
+            SECURITY WARNING: this grants command execution to anyone who can
+            reach the device's web interface. It is a debugging aid only — leave
+            it disabled on untrusted networks and in production builds.
+
     config APP_CLAW_ENABLE_EMOTE
         bool "Enable App Claw emote"
         depends on ESP_BOARD_DEV_DISPLAY_LCD_SUPPORT

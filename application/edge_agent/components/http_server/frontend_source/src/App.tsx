@@ -38,6 +38,9 @@ const SkillsPage = lazy(() =>
 const FilesPage = lazy(() =>
   import('./pages/FilesPage').then((mod) => ({ default: mod.FilesPage })),
 );
+const ConsolePage = lazy(() =>
+  import('./pages/ConsolePage').then((mod) => ({ default: mod.ConsolePage })),
+);
 const WebImPage = lazy(() =>
   import('./pages/WebImPage').then((mod) => ({ default: mod.WebImPage })),
 );
@@ -240,6 +243,9 @@ const App: Component = () => {
             >
               <Show when={currentTab() === 'status'}>
                 <StatusPage onRestartRequest={() => void handleRestartRequest()} />
+              </Show>
+              <Show when={currentTab() === 'console'}>
+                <ConsolePage />
               </Show>
               <Show when={currentTab() === 'basic'}>
                 <BasicPage

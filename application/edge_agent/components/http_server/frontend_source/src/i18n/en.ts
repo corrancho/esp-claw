@@ -15,6 +15,7 @@ export const en = {
   externalGithub: 'GitHub',
 
   navStatus: 'System Status',
+  navConsole: 'Console',
   navSystemSettings: 'System Settings',
   navBasic: 'Basic Settings',
   navLlm: 'LLM',
@@ -354,6 +355,22 @@ export const en = {
   setupRestartBanner:
     'Setup is complete. A device restart is required for all changes to take effect.',
   setupRestartNow: 'Restart Now',
+
+  consolePageSubtitle: 'Run firmware console commands from the browser. Debug tool — anyone with web access can execute commands.',
+  consolePlaceholder: 'Type a command, e.g. help',
+  consoleSend: 'Send',
+  consoleRunning: 'Running…',
+  consoleClear: 'Clear',
+  consoleEmpty: 'No output yet. Type a command and press Enter.',
+  consoleTruncated: '… output truncated (4 KB limit)',
+  consoleHint: 'Enter to run · ↑/↓ for command history',
+  consolePause: 'Pause',
+  consoleResume: 'Resume',
+  consoleWsDisconnected: 'Live log stream not connected.',
+  consoleEnable: 'Enable console',
+  consoleEnabledLabel: 'Console ON',
+  consoleDisabledNotice: 'Console disabled — enable it to run commands. It resets to off on every reboot.',
+  consoleDisabledPlaceholder: 'Enable the console to type commands',
 };
 
 export type Dict = typeof en;

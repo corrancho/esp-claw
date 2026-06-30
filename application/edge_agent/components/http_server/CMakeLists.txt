@@ -20,6 +20,7 @@ set(http_server_srcs
     "http_server_lua_modules_api.c"
     "http_server_status_api.c"
     "http_server_files_api.c"
+    "http_server_console_api.c"
     "http_server_wechat_api.c"
     "http_server_webim_api.c"
     "http_server_json.c"
@@ -31,6 +32,7 @@ set(http_server_requires
     app_claw
     cap_im_local
     claw_cap
+    console
     esp_http_server
     heap
     mqtt
